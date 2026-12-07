@@ -1,0 +1,28 @@
+Crow project - reference art for the head board's crow graphics (collected 2026-12-06)
+
+1-crow-head-left_engraving_GraphicsFairy.jpg      head only, faces LEFT, antique hand-colored plate
+   https://thegraphicsfairy.com/free-vintage-crow-image  ("Crow's Head Image")
+   License: site says public domain in the U.S. (antique scan), "cannot guarantee" - fine for personal use.
+2-crow-head-RIGHT-flip-me_painted_GraphicsFairy.jpg  head only, faces RIGHT (mirror it), orange eye
+   same page ("Vintage Halloween Crow Head"), same terms.
+3-crow-flat-vector-left_freesvg-184001.png (SVG on the page)  full body, faces LEFT, clean flat vector with eye - crop to head
+   https://freesvg.org/black-crow-standing-side-view   License: CC0 public domain, no attribution
+4-crow-silhouette-left_freesvg-8545.png (SVG on the page)     full body solid silhouette, faces LEFT - crop to head
+   https://freesvg.org/crow-standing-vector-image      License: CC0 public domain, no attribution
+5-raven-engraving-left_freesvg-31699.png           full body engraving, faces LEFT - crop to head
+   https://freesvg.org/vector-image-of-dark-colored-raven-in-monotone  License: CC0 public domain
+
+--- mascot/ : aggressive / logo-style heads (like the Shutterstock "aggressive crow head mascot") ---
+A-esports-crow-head-LEFT_pixabay-9437300.png   esports mascot style, red eye + red outline, faces LEFT. Closest match.
+   https://pixabay.com/vectors/bird-logo-emblem-design-icon-9437300/  (SVG on page)  by GrayWayNorth
+   Pixabay Content License: free, no attribution, may modify. NOT allowed as a trademark/logo/business name,
+   and not on merch for sale if it contains a logo. Fine as on-screen device art.
+B-heraldic-raven-openbeak-LEFT_commons-CCBYSA.(png|svg)  heraldic raven head, open beak, faces LEFT
+   https://commons.wikimedia.org/wiki/File:Raven%27s_head_with_open_beak.svg
+   CC BY-SA 4.0 - credit "Ilzolende (from Celbusro / Zorlot), CC BY-SA 4.0"; edits must stay CC BY-SA.
+C-raven-head-shaded-LEFT_commons-CCBYSA.(png|svg)  cartoon raven head, faces LEFT
+   https://commons.wikimedia.org/wiki/File:Raven%27s_head_with_shading.svg   CC BY-SA 4.0 - Ilzolende (from Glasshouse)
+D-angry-crowfolk-FRONT_game-icons-kenku-CCBY.(png|svg)  angry hooded crow face, front view
+   https://game-icons.net/1x1/delapouite/kenku-head.html   CC BY 3.0 - credit "Delapouite, game-icons.net"
+E-angry-cartoon-crow-FRONT_pixabay-576679.png  angry cartoon crow head, front view, purple
+   https://pixabay.com/vectors/raven-head-bird-black-feather-576679/   Pixabay Content License (as A)

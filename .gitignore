@@ -1,0 +1,11 @@
+source/build/
+source/managed_components/
+source/sdkconfig.old
+__pycache__/
+_backups/
+crow/tools/pylib/
+crow/reference/*
+!crow/reference/SOURCES.txt
+source/main/crow_art.h
+releases/
+crow/previews/
