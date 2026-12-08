@@ -1746,8 +1746,12 @@ static void xl_info(const lcd_frame_t *f) {
         snprintf(b, sizeof(b), "%lu", (unsigned long)f->session);
         xl_row(y, "SESSION APS", b, C_WHITE); y += 32;
     }
-    snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
-    xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
+    if (st->head) {   // the hub never captures: its row is the screen's orientation, tap it to flip
+        xl_row(INFO_ROT_Y, "SCREEN  (TAP TO FLIP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN); y += 32;
+    } else {
+        snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
+        xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
+    }
     if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
     else snprintf(b, sizeof(b), "USB POWER");
     xl_row(y, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);

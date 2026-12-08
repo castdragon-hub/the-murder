@@ -36,12 +36,14 @@ typedef struct {
     lcd_node_t edit;                    // head: the crow being renamed (a copy taken at the tap)
     char edit_buf[CROW_NICK + 1];       // head: the nickname as typed so far
     bool renaming;                      // head: the open crow shows its rename screen (else its details)
+    bool rot180;                        // head: the screen is turned 180 degrees (info page SCREEN row)
     uint8_t roost_tap;                  // head: taps on the title bar so far toward roosting (0 = none, 5 roosts)
 } lcd_frame_t;
 
 /// The Murder screen: which tile (0-8 on the page) is under screen point (x, y), or -1.
 int lcd_node_slot(int x, int y);
 #define MURDER_PER_PAGE 9
+#define INFO_ROT_Y 360                  // the hub info page's SCREEN row (a tap there flips the screen)
 /// Crow pages for n crows (at least 1).
 int lcd_murder_pages(int n);
 /// The rename screen: the key under (x, y): a character, backspace = delete, CR = save, ESC = cancel, 0 = none.

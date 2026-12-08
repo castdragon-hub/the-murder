@@ -274,6 +274,7 @@ static volatile uint32_t s_roost_at;   // the head's roost began (ms), 0 = not r
 static volatile bool s_head;         // the last frame was the head's (node grid on page 0, theme tap on page 2)
 static volatile uint8_t s_head_nodes;
 static bool s_tp_flip_x, s_tp_flip_y;
+static volatile bool s_rot180, s_rot_dirty;   // hub screens turned 180 degrees; dirty = the panel hasn't been told yet
 
 // Channel activity from AP sightings (14 × 2.4 GHz, then 28 × 5 GHz). The counts themselves come from apcount via the
 // fill callback; "+N new" is the session count now minus ten seconds ago.
@@ -673,6 +674,7 @@ static void touch_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(25));
         int px = 0, py = 0, r = s_tp_read(&px, &py);
+        if (r == 1 && s_rot180) { px = LCD_W - 1 - px; py = LCD_H - 1 - py; }   // the panel is turned over
         uint32_t now = now_ms();
         if (r < 0 && down && now - last_seen > 150) r = 0;   // gone quiet mid-touch: the finger lifted
         if (r < 0) continue;
@@ -737,7 +739,11 @@ static void touch_task(void *arg) {
                 if (k >= 0) k += s_page * MURDER_PER_PAGE;
                 if (k >= 0 && k < s_head_nodes) { s_renaming = false; s_edit_take = true; s_zoom = (int8_t)k; }
             } else if (s_head && s_page == s_pages - 1) {       // the head's board page: the next color theme
-                if (s_touch_fn) s_touch_fn(LCD_TOUCH_THEME);
+                int sy = s_tp_flip_y ? LCD_H - 1 - y0 : y0;
+                if (sy >= INFO_ROT_Y - 24 && sy < INFO_ROT_Y + 16) {   // its SCREEN row: flip the screen
+                    if (s_touch_fn) s_touch_fn(LCD_TOUCH_ROTATE);
+                    else lcd_set_rotate(!s_rot180);
+                } else if (s_touch_fn) s_touch_fn(LCD_TOUCH_THEME);
                 else s_theme = (uint8_t)((s_theme + 1) % LCD_THEMES);
             }
         }
@@ -1265,6 +1271,7 @@ static void gather(lcd_frame_t *f, uint32_t now) {
     if (s_zoom >= 0) { f->edit = s_edit; memcpy(f->edit_buf, s_edit_buf, sizeof(f->edit_buf)); }
     if (s_roost_taps && now - s_roost_tap_ms > 2000) s_roost_taps = 0;
     f->roost_tap = s_roost_taps;
+    f->rot180 = s_rot180;
     f->roost = s_roost_at != 0;
 }
 
@@ -1308,6 +1315,23 @@ static void roost_sleep(void) {
     esp_deep_sleep_start();
 }
 
+// The panel's own MADCTL (its init table's 0x36); 180 degrees is both mirror bits flipped.
+static uint8_t panel_madctl(void) {
+    for (size_t i = 0; s_panel && i < s_panel->n_init; i++)
+        if (s_panel->init[i].c == 0x36 && s_panel->init[i].n) return s_panel->init[i].p[0];
+    return 0x48;
+}
+static void rot_apply(void) {
+    uint8_t m = panel_madctl() ^ (s_rot180 ? 0xC0 : 0);
+    cmd(0x36, &m, 1);
+}
+void lcd_set_rotate(bool flipped) {
+    s_rot180 = flipped;
+    s_rot_dirty = true;
+    if (s_task) xTaskNotifyGive(s_task);
+}
+bool lcd_rotated(void) { return s_rot180; }
+
 static void lcd_task(void *arg) {
     (void)arg;
     bool dark = false;
@@ -1325,6 +1349,13 @@ static void lcd_task(void *arg) {
             else memset(s_hash, 0, sizeof(s_hash));   // redraw everything on the way back
         }
         if (dark) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FRAME_MS)); continue; }
+        if (s_rot_dirty) {   // turned over: tell the panel, then redraw every strip
+            s_rot_dirty = false;
+            lcd_bus_lock();
+            rot_apply();
+            lcd_bus_unlock();
+            memset(s_hash, 0, sizeof(s_hash));
+        }
 
         gather(&f, now);
         if (now - last_decay >= 1000) {   // activity fades; a new second's slot starts at zero
@@ -1390,6 +1421,8 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
         if (cmd(in->c, in->p, in->n) != ESP_OK) { lcd_bus_unlock(); ESP_LOGW(TAG, "lcd didn't take its setup"); return; }
         if (in->ms) vTaskDelay(pdMS_TO_TICKS(in->ms));
     }
+    if (s_rot180) rot_apply();   // saved as turned over: before the first frame
+    s_rot_dirty = false;
     s_t0 = now_ms();
     static lcd_frame_t f;
     gather(&f, s_t0);

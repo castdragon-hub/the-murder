@@ -89,7 +89,7 @@ static const char *TAG = "WardriveESP";
 #define FW_VERSION     "1.7.12"
 // The Murder's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
 // version the phone app compares for updates. Bump this with every Murder release (and tag it vMAJOR.MINOR.PATCH).
-#define MURDER_VERSION "Murder 1.1.0"
+#define MURDER_VERSION "Murder 1.2.0"
 // Shown by `info` and the boot log only. Never part of FW_VERSION: the apps compare versions number by number, so
 // "1.6.6-dev" would read as 1.6.0 and get offered the published firmware as an "update".
 #define FW_TAG         ""
@@ -2938,13 +2938,24 @@ static void theme_apply(int t, bool save) {
     nvs_close(h);
 }
 
-/// The saved theme and touch mirroring, for a screen about to start.
+/// Turn the screen (and its touch) 180 degrees, and remember it.
+__attribute__((unused)) static void screen_rotate(bool flipped) {
+    lcd_set_rotate(flipped);
+    nvs_handle_t h;
+    if (nvs_open("iosesp", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "scrrot", flipped ? 1 : 0);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+/// The saved theme, touch mirroring and orientation, for a screen about to start.
 __attribute__((unused)) static void screen_prefs_load(void) {
     nvs_handle_t h;
     uint8_t v;
     if (nvs_open("iosesp", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_u8(h, "lcdtheme", &v) == ESP_OK) lcd_set_theme(v);
     if (nvs_get_u8(h, "tpflip", &v) == ESP_OK) lcd_set_touch_flip(v & 1, v & 2);
+    if (nvs_get_u8(h, "scrrot", &v) == ESP_OK) lcd_set_rotate(v != 0);
     nvs_close(h);
 }
 
@@ -2984,6 +2995,8 @@ __attribute__((unused)) static void on_touch(lcd_touch_ev_t ev) {
         theme_apply((lcd_theme() + 1) % LCD_THEMES, true);
     } else if (ev == LCD_TOUCH_ROOST) {
         roost_now();
+    } else if (ev == LCD_TOUCH_ROTATE) {
+        screen_rotate(!lcd_rotated());
     } else {
         s_led_stealth = !s_led_stealth;
         led_save();
@@ -3877,6 +3890,13 @@ static void cmd_lcd(const char *arg) {
             if (nvs_open("iosesp", NVS_READONLY, &h) == ESP_OK) { (void)nvs_get_u8(h, "tpflip", &v); nvs_close(h); }
         }
         send_line("lcd flip %s  (lcd flip none | x | y | xy)", v == 3 ? "xy" : v == 2 ? "y" : v == 1 ? "x" : "none");
+        return;
+    }
+    if (!strncmp(arg, "rotate", 6)) {   // `lcd rotate 0|180`: the screen turned over (hub mounted the other way up)
+        const char *a = arg + 6;
+        while (*a == ' ') a++;
+        if (*a) screen_rotate(atoi(a) == 180);
+        send_line("lcd rotate %d  (lcd rotate 0 | 180)", lcd_rotated() ? 180 : 0);
         return;
     }
     if (strncmp(arg, "mode", 4) != 0) {

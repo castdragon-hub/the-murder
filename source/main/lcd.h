@@ -116,7 +116,7 @@ bool lcd_probe_grande(bool stored);
 bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
 /// settings follow too.
-typedef enum { LCD_TOUCH_DISMISS, LCD_TOUCH_STEALTH, LCD_TOUCH_THEME, LCD_TOUCH_ROOST } lcd_touch_ev_t;
+typedef enum { LCD_TOUCH_DISMISS, LCD_TOUCH_STEALTH, LCD_TOUCH_THEME, LCD_TOUCH_ROOST, LCD_TOUCH_ROTATE } lcd_touch_ev_t;
 /// Color themes (the 320x480 screens): 0 is the stock cyan look. The firmware saves the choice.
 #define LCD_THEMES 5
 void lcd_set_theme(int t);
@@ -129,6 +129,9 @@ typedef void (*lcd_touch_fn)(lcd_touch_ev_t ev);
 typedef void (*lcd_rename_fn)(const uint8_t mac[6], const char *nick);
 void lcd_set_rename_handler(lcd_rename_fn fn);
 void lcd_set_touch_handler(lcd_touch_fn fn);
+/// The hub screens turned 180 degrees (a hub mounted the other way up), touch with them. Applies at once.
+void lcd_set_rotate(bool flipped);
+bool lcd_rotated(void);
 /// What the last board probe read (pins, panel ID), "" when none ran: for `board`.
 const char *lcd_probe_note(void);
 /// Splash, then the live dashboard on a low-priority task.
