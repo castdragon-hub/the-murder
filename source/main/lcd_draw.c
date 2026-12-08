@@ -1810,10 +1810,12 @@ static const char *crow_type_name(int type) {
 // The band it's searching, short.
 static const char *crow_band(const lcd_node_t *n) {
     if (n->type == CROW_BT) return "BT";
+    if (n->type == CROW_ISS) return "ISS";
     return n->bands == 3 ? "2.4+5G" : n->bands == 2 ? "5 GHZ" : n->bands == 1 ? "2.4 GHZ" : "--";
 }
 // What the count counts, short.
 static const char *crow_unit(const lcd_node_t *n) {
+    if (n->type == CROW_ISS) return "PKTS";
     static const char *const U[] = { "APS", "BT DEV", "CAPS", "LINKS" };
     return U[n->mode & 3];
 }

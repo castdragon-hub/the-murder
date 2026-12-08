@@ -5518,7 +5518,7 @@ typedef struct {
     uint8_t  tail[2];     // the two name bytes ("WD-%02X%02X"), 0/0 until heard
     char     holder[19];
     uint8_t  board, batt, flags;
-    bool     screen, have_status;
+    bool     screen, have_status, iss;   // iss: the ISS tracker's WD-ISS beacon (a gold crow)
     int8_t   temp, rssi;
     uint16_t count;
     uint64_t chan_bits;
@@ -5696,8 +5696,13 @@ static void nw_update(const struct ble_gap_disc_desc *d) {
         ext = f.svc_data_uuid16 + 2;
     if (f.mfg_data && f.mfg_data_len >= 2 + BEACON_FIXED && f.mfg_data[0] == 0xFF && f.mfg_data[1] == 0xFF &&
         f.mfg_data[2] == 'W') { st = f.mfg_data + 2; stn = f.mfg_data_len - 2; }
+    // The ISS tracker (a Raspberry Pi): company 0xFFFF, magic "ISS", then ver, state, mins-to-rise (u16),
+    // max elevation, frequency (u32), packets this pass (u16). It becomes a gold ISS crow.
+    const uint8_t *iss = NULL;
+    if (f.mfg_data && f.mfg_data_len >= 2 + 14 && f.mfg_data[0] == 0xFF && f.mfg_data[1] == 0xFF &&
+        f.mfg_data[2] == 'I' && f.mfg_data[3] == 'S' && f.mfg_data[4] == 'S') iss = f.mfg_data + 2;
     bool named = f.name && f.name_len >= 16 && !memcmp(f.name, "WardriveESP-", 12);
-    if (!ext && !st && !named) return;   // not one of ours
+    if (!ext && !st && !named && !iss) return;   // not one of ours
     uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&s_nw_mux);
     nw_node_t *n = NULL, *old = &s_nw[0];
@@ -5728,6 +5733,13 @@ static void nw_update(const struct ble_gap_disc_desc *d) {
             memcpy(n->holder, st + BEACON_FIXED, h);
             n->holder[h] = 0;
         } else if (!(st[1] & 0x01)) n->holder[0] = 0;   // free again: the old holder's name goes
+    }
+    if (iss) {
+        n->iss = true;
+        n->have_status = true;
+        n->flags = 0;                                   // the ISS crow neither scans nor is held
+        n->count = (uint16_t)(iss[12] | (iss[13] << 8)); // packets heard this pass
+        n->temp = -128;
     }
     if (ext) {
         n->screen = ext[0] & 0x08;
@@ -5783,6 +5795,7 @@ static char s_dash_pass[65];   // made up on first boot (random, saved), shown o
 
 /// A crow's type from what its adverts say: Bluetooth, the radar's mesh, else its Wi-Fi bands.
 static uint8_t crow_type_of(const nw_node_t *w, uint8_t bands) {
+    if (w->iss) return CROW_ISS;
     if (!w->have_status) return CROW_UNKNOWN;
     switch ((w->flags >> 2) & 3) {
     case 1: return CROW_BT;
@@ -5832,6 +5845,10 @@ static void nodes_fill(lcd_status_t *st) {
         o->age_s = (uint8_t)(age > 250 ? 250 : age);
         o->bands = (uint8_t)((w->chan_bits & 0x3FFF ? 1 : 0) | (w->chan_bits >> 14 ? 2 : 0));
         o->type = crow_type_of(w, o->bands);
+        if (w->iss) {   // the ISS tracker: show it as WD-ISS, "ISS" until the owner renames it
+            strlcpy(o->id, "WD-ISS", sizeof(o->id));
+            if (!o->named) strlcpy(o->name, "ISS", CROW_NICK + 1);
+        }
     }
     portEXIT_CRITICAL(&s_nw_mux);
     // This board's own sweep counts too, in the same channel order the extras use.
