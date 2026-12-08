@@ -968,7 +968,7 @@ static void eta_str(char *b, size_t n, char *sb, size_t sn, uint32_t sec) {
     }
 }
 
-// Parts in a row with a dot (the "·") between them, from x; returns the width. `draw` = false only measures.
+// Parts in a row with a dot (the "|") between them, from x; returns the width. `draw` = false only measures.
 static int dotted(const lcd_font_t *lf, int x, int base, const char *const *parts, const uint16_t *cols, int n, bool draw) {
     int gap = lf == &font_small ? 11 : 13, w = 0;
     for (int i = 0; i < n; i++) {
@@ -1042,7 +1042,7 @@ static int sd_pct(const lcd_status_t *st) {
 }
 static bool sd_all_read(const lcd_status_t *st) { return st->sd_size && st->sd_bytes >= st->sd_size; }
 
-// The run line ("RUN 2 OF 3 · run_12.csv") and the bytes line ("23.4 / 58.0 MB · 52 KB/s · 11 MIN LEFT"), shortened
+// The run line ("RUN 2 OF 3 | run_12.csv") and the bytes line ("23.4 / 58.0 MB | 52 KB/s | 11 MIN LEFT"), shortened
 // to fit.
 static void sd_lines(const lcd_frame_t *f, const lcd_font_t *rf, int rbase, int kbase, int maxw) {
     const lcd_status_t *st = &f->st;
@@ -1127,7 +1127,7 @@ static void sent_check(const lcd_frame_t *f, int cx, int cy, int r, int th) {
     seg(cx - s / 3, cy + s * 3 / 4, cx + s, cy - s * 2 / 3, k, C_WHITE, 16);
 }
 
-// "3 RUNS · 1,280 KB" centered on the screen.
+// "3 RUNS | 1,280 KB" centered on the screen.
 static void sent_summary(const lcd_frame_t *f, int base) {
     const lcd_status_t *st = &f->st;
     char runs[16], kb[16], kbu[20];
@@ -1753,7 +1753,7 @@ static void xl_info(const lcd_frame_t *f) {
     xl_row(y, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     if (f->touch && f->st.head) {   // the head: a tap here picks the next color theme
         char t[32];
-        snprintf(t, sizeof(t), "TAP FOR COLOR  ·  %s", lcd_theme_name(f->theme));
+        snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
         for (char *p = t; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
         text_ex(&font_title, (W - text_w(&font_title, t, 1)) / 2, 440, t, 1, C_CYAN, C_MAG, HORIZ, 16);
     }
@@ -2092,7 +2092,7 @@ static void xl_coverage(const lcd_frame_t *f) {
     else snprintf(r, sizeof(r), "ALL ON");
     xl_title("COVERAGE", r, missed ? C_RED : C_GREEN);
     char s[44];
-    snprintf(s, sizeof(s), "2.4 GHZ %d/14  ·  5 GHZ %d/28", c24, c5);
+    snprintf(s, sizeof(s), "2.4 GHZ %d/14  |  5 GHZ %d/28", c24, c5);
     text(&font_small, 14, 96, s, C_DIM);
 
     // 2.4 GHz: 14 cells, seven a row.
@@ -2109,7 +2109,7 @@ static void xl_coverage(const lcd_frame_t *f) {
     for (int i = 0; i < 28; i++)
         xl_cover_cell(16 + (i % 7) * 42, 246 + (i / 7) * 38, 38, 32, CH[14 + i], f->st.cover[14 + i], 14 + i == f->cur);
 
-    text(&font_small, 14, 442, "LIT = A BOARD SWEEPS IT  ·  RED = NOBODY DOES", C_FAINT);
+    text(&font_small, 14, 442, "LIT = A CROW SWEEPS IT  |  RED = MISSED", C_FAINT);
     text_r(&font_small, W - 10, 456, f->version, C_FAINT);
     xl_dots(f, 471);
 }

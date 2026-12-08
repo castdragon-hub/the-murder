@@ -9,3 +9,5 @@ crow/reference/*
 source/main/crow_art.h
 releases/
 crow/previews/
+tools/preview-out/
+tools/pylib/
