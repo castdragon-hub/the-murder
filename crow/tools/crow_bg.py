@@ -4,7 +4,8 @@ sys.path.insert(0, os.path.join(CROW, 'tools', 'pylib'))
 import numpy as np
 from PIL import Image, ImageFilter, ImageDraw, ImageFont
 
-SRC = os.path.join(CROW, 'reference', 'mascot', 'A-esports-crow-head-LEFT_pixabay-9437300.png')
+# The owner's crow skull (Gemini art, 2026-12-07), cut from its paper by skull_cut (see crow/README.md).
+SRC = os.path.join(CROW, 'reference', 'mascot', 'crow-skull-LEFT.png')
 OUT = os.path.join(CROW, 'previews')
 W, H = 320, 480
 FRAMES = 30
@@ -32,7 +33,7 @@ cw = crow.width
 
 # ── "Shadow, faint edge" (chosen 2026-12-07): the face sunk into black, the green outline turned to a faint dark
 # edge, and a burning eye that lights the feathers around it red. EVIL = False gives back the green mascot.
-EVIL = True
+EVIL = False   # the old crow's red-eye / gold-beak treatment: not for the skull
 if EVIL:
     _o = np.asarray(crow, float).copy()
     _R, _G, _B, _A = _o[..., 0], _o[..., 1], _o[..., 2], _o[..., 3]
@@ -120,7 +121,7 @@ ox, oy = 34, 112
 
 # ── 8-bit (2026-12-07): 4 px blocks, a small retro palette, a one-block outline. PIXEL = 0 gives the smooth crow.
 # The outline grows him a block on every side, so he moves up-left a block to stay centered on the radar.
-PIXEL = 4
+PIXEL = 0   # smooth: the pencil shading is the point
 if PIXEL:
     _PAL = np.array([[0, 0, 0], [18, 18, 22], [34, 34, 40], [56, 56, 66], [84, 94, 108], [120, 130, 145],
                      [110, 72, 20], [170, 120, 30], [220, 170, 50], [255, 220, 120],

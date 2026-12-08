@@ -2,9 +2,10 @@
 
 The crow graphics for the Murder hub (Freenove ESP32-S3 Display 4.0").
 
-**In use (2026-12-07): none.** The earlier crow (Pixabay #9437300) was taken out ahead of the public release; a new
-crow is being picked. The notes below describe how that crow was made, and the pipeline still works the same for a new
-one. `crow_art.h` and `previews/` stay local (git-ignored).
+**In use (2026-12-07): the crow skull.** The owner's pencil crow skull (Gemini art), beak to the left, in
+`reference/mascot/` (`crow-skull-gemini.jpg` as drawn, `crow-skull-LEFT.png` cut from its paper by `tools/skull_cut.py`).
+`tools/crow_export.py` turns it into `source/main/crow_art.h`, which is in git, so every build gets the skull.
+The earlier crow (Pixabay #9437300) was taken out ahead of the public release; the notes below describe how it was made.
 
 Earlier: crow head **A** (Pixabay #9437300), with the red outline recolored hacker green `#00FF41` and the eye left red.
 It's drawn in the **Scope** style: radar rings and a rotating sweep centered on the crow. When the beam crosses his back,

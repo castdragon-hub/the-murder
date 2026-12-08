@@ -13,8 +13,8 @@
 #include "sdkconfig.h"
 #endif
 #endif
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-#define HAVE_HUB 1    // the hub's own screens (roost nest, splash): S3 builds only
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32)
+#define HAVE_HUB 1    // the hub's own screens (roost nest, splash): S3 and ESP32 (ThingPulse Grande) builds
 #include <math.h>
 #include <stdint.h>
 // The crow Scope background: only when crow/tools/crow_export.py has made main/crow_art.h from art you're allowed

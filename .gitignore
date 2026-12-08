@@ -1,4 +1,5 @@
 source/build/
+source/build-esp32/
 source/managed_components/
 source/sdkconfig.old
 __pycache__/
@@ -6,7 +7,9 @@ _backups/
 crow/tools/pylib/
 crow/reference/*
 !crow/reference/SOURCES.txt
-source/main/crow_art.h
+!crow/reference/mascot/
+crow/reference/mascot/*
+!crow/reference/mascot/crow-skull-*
 releases/
 crow/previews/
 tools/preview-out/

@@ -21,7 +21,7 @@
 #include "esp_efuse.h"
 #include "esp_sleep.h"
 #include "soc/soc_caps.h"
-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32
 #include "driver/i2c_master.h"
 #endif
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -45,6 +45,9 @@ __attribute__((unused)) static const pins_t PINS_TDC5 = { -1, 9, 7, 26, 8, 23, -
 // Freenove ESP32-S3 Display 4.0" (FNK0104S): panel on MOSI 11 / SCLK 12, CS 10, DC 46, no reset line (the panel comes
 // up with power). MISO 13 is the PCB's read-back trace (the 2.8" sibling wires it); the microSD is SDMMC, not this bus.
 __attribute__((unused)) static const pins_t PINS_FNV40 = { 13, 11, 12, 10, 46, -1, -1, -1 };
+// ThingPulse Color Kit Grande (ESP32-WROVER): 3.5" ILI9488 on MISO 19 / MOSI 18 / SCLK 5, CS 15, DC 2, reset 4
+// (the pins SquachWatch's thingpulse_grande_user_setup.h drives it on). No card slot on the panel's bus.
+__attribute__((unused)) static const pins_t PINS_TPG = { 19, 18, 5, 15, 2, 4, -1, -1 };
 static const pins_t *s_pins = &PINS_C5;
 #define PIN_MISO     (s_pins->miso)
 #define PIN_MOSI     (s_pins->mosi)
@@ -181,6 +184,27 @@ __attribute__((unused)) static const init_t INIT_ST7796_FNV[] = {
     { 0x21, 0, {0}, 0 },                  // inversion on (IPS)
 };
 
+// ILI9488 (ThingPulse Grande): over SPI it takes 18-bit color only (3 bytes a pixel), portrait with BGR order, as
+// TFT_eSPI's ILI9488 setup sends it. The reset line is pulsed before this runs.
+__attribute__((unused)) static const init_t INIT_ILI9488[] = {
+    { 0x01, 0, {0}, 120 },                // software reset
+    { 0xE0, 15, { 0x00, 0x03, 0x09, 0x08, 0x16, 0x0A, 0x3F, 0x78, 0x4C, 0x09, 0x0A, 0x08, 0x16, 0x1A, 0x0F }, 0 },
+    { 0xE1, 15, { 0x00, 0x16, 0x19, 0x03, 0x0F, 0x05, 0x32, 0x45, 0x46, 0x04, 0x0E, 0x0D, 0x35, 0x37, 0x0F }, 0 },
+    { 0xC0, 2, { 0x17, 0x15 }, 0 },       // power control 1
+    { 0xC1, 1, { 0x41 }, 0 },             // power control 2
+    { 0xC5, 3, { 0x00, 0x12, 0x80 }, 0 }, // VCOM
+    { 0x36, 1, { 0x48 }, 0 },             // MADCTL: MX + BGR (portrait)
+    { 0x3A, 1, { 0x66 }, 0 },             // 18 bits per pixel (the only SPI depth it takes)
+    { 0xB0, 1, { 0x00 }, 0 },             // interface mode
+    { 0xB1, 1, { 0xA0 }, 0 },             // frame rate 60 Hz
+    { 0xB4, 1, { 0x02 }, 0 },             // 2-dot inversion
+    { 0xB6, 3, { 0x02, 0x02, 0x3B }, 0 }, // display function
+    { 0xB7, 1, { 0xC6 }, 0 },             // entry mode
+    { 0xF7, 4, { 0xA9, 0x51, 0x2C, 0x82 }, 0 },
+    { 0x20, 0, {0}, 0 },                  // inversion off
+    { 0x11, 0, {0}, 120 },                // sleep out
+};
+
 typedef struct {
     const char *name, *size;
     int w, h, xofs, yofs;                 // panel size and where it sits in the controller's memory
@@ -189,25 +213,29 @@ typedef struct {
     int hz;                               // write clock
     const init_t *init;
     size_t n_init;
+    bool rgb666;                          // 18-bit color on the wire (ILI9488 over SPI)
 } panel_t;
 
 __attribute__((unused)) static const panel_t KOKO = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 8, false, CLK_WRITE_HZ, INIT_ILI9341,
-                              sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]) };
+                              sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]), false };
 __attribute__((unused)) static const panel_t MINI = { "128x128 ST7735", "128x128", 128, 128, 2, 3, 5, true, CLK_WRITE_HZ, INIT_ST7735,
-                              sizeof(INIT_ST7735) / sizeof(INIT_ST7735[0]) };
+                              sizeof(INIT_ST7735) / sizeof(INIT_ST7735[0]), false };
 __attribute__((unused)) static const panel_t WS147 = { "172x320 ST7789", "172x320", 172, 320, 34, 0, 22, false, 40000000,
-                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]) };
+                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]), false };
 __attribute__((unused)) static const panel_t WS35 = { "320x480 ST7796", "320x480", 320, 480, 0, 0, 6, false, 40000000,
-                              INIT_ST7796, sizeof(INIT_ST7796) / sizeof(INIT_ST7796[0]) };
+                              INIT_ST7796, sizeof(INIT_ST7796) / sizeof(INIT_ST7796[0]), false };
 __attribute__((unused)) static const panel_t WS147_C5 = { "172x320 ST7789", "172x320", 172, 320, 34, 0, 10, false, 40000000,
-                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]) };
+                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]), false };
 // LilyGO T-Display C5: 1.9" 170x320 ST7789, centered at column 35 of the controller's 240; pin 25 powers the backlight.
 __attribute__((unused)) static const panel_t TDC5 = { "170x320 ST7789", "170x320", 170, 320, 35, 0, 25, false, 40000000,
-                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]) };
+                              INIT_ST7789, sizeof(INIT_ST7789) / sizeof(INIT_ST7789[0]), false };
 // Freenove ESP32-S3 Display 4.0": backlight GPIO 45, high is on (Freenove's own setup). 40 MHz to start — Freenove
 // run the panel at 80, but 5 fps of 16-row strips never needs it, and 40 is what the WS35's same controller ships at.
 __attribute__((unused)) static const panel_t FNV40 = { "320x480 ST7796", "320x480", 320, 480, 0, 0, 45, false, 40000000,
-                              INIT_ST7796_FNV, sizeof(INIT_ST7796_FNV) / sizeof(INIT_ST7796_FNV[0]) };
+                              INIT_ST7796_FNV, sizeof(INIT_ST7796_FNV) / sizeof(INIT_ST7796_FNV[0]), false };
+// ThingPulse Grande: backlight GPIO 32, high is on. 26 MHz: its pins go through the GPIO matrix (not SPI2's own).
+__attribute__((unused)) static const panel_t TPG = { "320x480 ILI9488", "320x480", 320, 480, 0, 0, 32, false, 26666666,
+                              INIT_ILI9488, sizeof(INIT_ILI9488) / sizeof(INIT_ILI9488[0]), true };
 
 static const panel_t *s_panel;
 /// Either Waveshare 1.47 (C6 or C5): its card slot stays unused.
@@ -218,6 +246,7 @@ static bool s_sd_cs;                 // the microSD slot's chip select read pull
 static bool s_touch_cs;              // the XPT2046 touch select read pulled up when the bus opened (Koko V8, AWOK)
 static SemaphoreHandle_t s_bus_lock; // the panel and the microSD card take turns on the bus (sdrun.c)
 static uint16_t *s_strip;            // SH rows of pixels, byte-swapped for the wire
+static uint8_t *s_strip3;            // the same strip as 18-bit color, 3 bytes a pixel (rgb666 panels)
 static uint32_t s_hash[LCD_STRIPS];  // what each strip on the panel holds now
 static TaskHandle_t s_task;
 static lcd_fill_fn s_fill;
@@ -567,7 +596,8 @@ bool lcd_probe_tdisplay_c5(void) {
 }
 
 // ── Waveshare ESP32-S3-Touch-LCD-3.5: I2C fingerprint, the panel through esp_lcd, touch and battery ──
-#if CONFIG_IDF_TARGET_ESP32S3
+// (The I2C helpers here also serve the ThingPulse Grande's FT6236 on the ESP32.)
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 #define WS35_SDA 8
 #define WS35_SCL 7
 #define WS35_MOSI 1
@@ -577,12 +607,13 @@ bool lcd_probe_tdisplay_c5(void) {
 #define AXP2101_ADDR 0x34
 #define TCA9554_ADDR 0x20
 static i2c_master_bus_handle_t s_i2c;
-static i2c_master_dev_handle_t s_ft, s_axp, s_tca;
+static i2c_master_dev_handle_t s_ft;
+__attribute__((unused)) static i2c_master_dev_handle_t s_axp, s_tca;
 
 static esp_err_t i2c_rd(i2c_master_dev_handle_t d, uint8_t reg, uint8_t *out, size_t n) {
     return i2c_master_transmit_receive(d, &reg, 1, out, n, 30);
 }
-static esp_err_t i2c_wr(i2c_master_dev_handle_t d, uint8_t reg, uint8_t v) {
+__attribute__((unused)) static esp_err_t i2c_wr(i2c_master_dev_handle_t d, uint8_t reg, uint8_t v) {
     uint8_t b[2] = { reg, v };
     return i2c_master_transmit(d, b, 2, 30);
 }
@@ -592,7 +623,7 @@ static i2c_master_dev_handle_t i2c_dev(uint8_t addr) {
     return i2c_master_bus_add_device(s_i2c, &dc, &d) == ESP_OK ? d : NULL;
 }
 // Both lines read high against the internal pull-downs: the bus's own pull-ups. Nothing is clocked on a board without.
-static bool ws35_i2c_pulled_up(void) {
+__attribute__((unused)) static bool ws35_i2c_pulled_up(void) {
     gpio_config_t io = { .pin_bit_mask = (1ULL << WS35_SDA) | (1ULL << WS35_SCL), .mode = GPIO_MODE_INPUT,
                          .pull_down_en = GPIO_PULLDOWN_ENABLE };
     gpio_config(&io);
@@ -607,11 +638,11 @@ static bool ws35_i2c_pulled_up(void) {
 
 // ── touch: tap (dismiss an alert), swipe left / right (pages), hold (stealth on / off) ──
 // FT6336 (S3 3.5) and CST816 (T-Display C5) report the same way from register 0x02: points, X high / low, Y high / low.
-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32
 #define TOUCH_PAGES 3
 static i2c_master_dev_handle_t s_tp;
 #endif
-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32
 // One touch reading in screen pixels: 1 = pressed at x, y; 0 = not pressed; -1 = no reading this time.
 typedef int (*touch_read_fn)(int *x, int *y);
 static touch_read_fn s_tp_read;
@@ -785,7 +816,11 @@ static void power_off(void) {
 #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
     esp_deep_sleep_enable_gpio_wakeup(1ULL << s_btn_prev, ESP_GPIO_WAKEUP_GPIO_LOW);
 #else
+#if CONFIG_IDF_TARGET_ESP32
+    esp_sleep_enable_ext0_wakeup(s_btn_prev, 0);   // the classic ESP32 has no any-low ext1 wake
+#else
     esp_sleep_enable_ext1_wakeup(1ULL << s_btn_prev, ESP_EXT1_WAKEUP_ANY_LOW);
+#endif
 #endif
     esp_deep_sleep_start();
 }
@@ -1013,6 +1048,85 @@ bool lcd_probe_freenove40(bool stored) {
 #endif
 }
 
+// ── ThingPulse Color Kit Grande (ESP32): FT6236 touch on I2C 23/22 at 0x38, the 320x480 ILI9488 on 18/5 ──
+#if CONFIG_IDF_TARGET_ESP32
+#define TPG_SDA 23
+#define TPG_SCL 22
+static bool tpg_i2c_pulled_up(void) {
+    gpio_config_t io = { .pin_bit_mask = (1ULL << TPG_SDA) | (1ULL << TPG_SCL), .mode = GPIO_MODE_INPUT,
+                         .pull_down_en = GPIO_PULLDOWN_ENABLE };
+    gpio_config(&io);
+    esp_rom_delay_us(50);
+    bool up = gpio_get_level(TPG_SDA) && gpio_get_level(TPG_SCL);
+    gpio_reset_pin(TPG_SDA);
+    gpio_reset_pin(TPG_SCL);
+    return up;
+}
+static bool is_ili9488_id(const uint8_t *r) {   // ID4 (00 94 88), with or without the dummy byte in front
+    return (r[1] == 0x94 && r[2] == 0x88) || (r[2] == 0x94 && r[3] == 0x88) || (r[0] == 0x94 && r[1] == 0x88);
+}
+#endif
+
+bool lcd_probe_grande(bool stored) {
+#if !CONFIG_IDF_TARGET_ESP32
+    (void)stored;
+    return false;
+#else
+    if (s_bus) return s_panel == &TPG;
+    if (!tpg_i2c_pulled_up() && !stored) {
+        snprintf(s_probe_note, sizeof(s_probe_note), "grande: I2C 23/22 not pulled up");
+        ESP_LOGI(TAG, "grande probe: I2C on SDA %d / SCL %d not pulled up, not probed", TPG_SDA, TPG_SCL);
+        return false;
+    }
+    i2c_master_bus_config_t bc = { .i2c_port = -1, .sda_io_num = TPG_SDA, .scl_io_num = TPG_SCL,
+                                   .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+                                   .flags.enable_internal_pullup = true };
+    if (i2c_new_master_bus(&bc, &s_i2c) != ESP_OK) return false;
+    uint8_t ft = 0;
+    bool ack = i2c_master_probe(s_i2c, FT6336_ADDR, 30) == ESP_OK;
+    if (ack) {
+        s_ft = i2c_dev(FT6336_ADDR);
+        if (!s_ft || i2c_rd(s_ft, 0xA3, &ft, 1) != ESP_OK) ft = 0;
+    }
+    // The panel: reset pulse, then its ID on MISO 19.
+    s_pins = &PINS_TPG;
+    gpio_set_direction(PIN_RST, GPIO_MODE_OUTPUT);
+    gpio_set_level(PIN_RST, 0); vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(PIN_RST, 1); vTaskDelay(pdMS_TO_TICKS(120));
+    spi_bus_config_t sb = { .mosi_io_num = PIN_MOSI, .miso_io_num = PIN_MISO, .sclk_io_num = PIN_SCLK,
+                            .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * SH * 3 + 16 };
+    bool id = false;
+    uint8_t r4[4] = {0};
+    if (spi_bus_initialize(HOST, &sb, SPI_DMA_CH_AUTO) == ESP_OK) {
+        s_bus = true;
+        gpio_set_direction(PIN_DC, GPIO_MODE_OUTPUT);
+        gpio_set_level(PIN_DC, 1);
+        if (add_device(CLK_READ_HZ, false) == ESP_OK) read_reg(0xD3, r4, 4, false);
+        id = is_ili9488_id(r4);
+    }
+    // The FT6236 answering on these pins is this board's fingerprint on an ESP32; the panel's ID backs it up.
+    bool ok = s_bus && (ack || id || stored);
+    snprintf(s_probe_note, sizeof(s_probe_note), "grande: ft6236 %s %02x id4 %02x%02x%02x%02x -> %s",
+             ack ? "ack" : "none", ft, r4[0], r4[1], r4[2], r4[3], ok ? (ack || id ? "match" : "stored") : "none");
+    ESP_LOGI(TAG, "%s", s_probe_note);
+    if (!ok || add_device(TPG.hz, false) != ESP_OK) {
+        bus_release();
+        if (s_ft) { i2c_master_bus_rm_device(s_ft); s_ft = NULL; }
+        i2c_del_master_bus(s_i2c);
+        s_i2c = NULL;
+        gpio_reset_pin(TPG_SDA); gpio_reset_pin(TPG_SCL);
+        s_pins = &PINS_C5;
+        return false;
+    }
+    s_panel = &TPG;
+    s_tp = s_ft;
+    s_tp_read = i2c_touch_read;
+    s_touch_ok = s_ft != NULL;
+    if (s_touch_ok) xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL);
+    return true;
+#endif
+}
+
 bool lcd_battery(int *pct, int *mv) {
 #if CONFIG_IDF_TARGET_ESP32S3
     if (!s_axp) return false;
@@ -1092,7 +1206,17 @@ static void render(const lcd_frame_t *f, bool lock) {
         if (h == s_hash[k]) continue;
         if (lock) lcd_bus_lock();
         window(y0, y0 + SH - 1);
-        if (send(true, s_strip, (size_t)w * SH * 2) == ESP_OK) s_hash[k] = h;
+        if (s_strip3) {   // RGB565 (byte-swapped for the wire) out as 18-bit: R, G, B a byte each, top bits used
+            uint8_t *o = s_strip3;
+            for (int i = 0; i < w * SH; i++) {
+                uint16_t v = (uint16_t)((s_strip[i] >> 8) | (s_strip[i] << 8));
+                uint8_t r = (uint8_t)(v >> 11), g = (uint8_t)((v >> 5) & 0x3F), b = (uint8_t)(v & 0x1F);
+                *o++ = (uint8_t)((r << 3) | (r >> 2));
+                *o++ = (uint8_t)((g << 2) | (g >> 4));
+                *o++ = (uint8_t)((b << 3) | (b >> 2));
+            }
+            if (send(true, s_strip3, (size_t)w * SH * 3) == ESP_OK) s_hash[k] = h;
+        } else if (send(true, s_strip, (size_t)w * SH * 2) == ESP_OK) s_hash[k] = h;
         if (lock) lcd_bus_unlock();
     }
 }
@@ -1232,6 +1356,10 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
         if (!s_io_buf[1]) s_io_buf[1] = s_strip;   // one buffer: still works, only without the overlap
     }
 #endif
+    if (s_strip && s_panel->rgb666) {
+        s_strip3 = heap_caps_malloc((size_t)s_panel->w * SH * 3, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_strip3) { free(s_strip); s_strip = NULL; }
+    }
     if (!s_strip) {
         ESP_LOGW(TAG, "lcd: no memory");
         return;

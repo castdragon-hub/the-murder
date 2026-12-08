@@ -61,7 +61,7 @@
 #include "driver/gpio.h"
 #include "esp_private/esp_gpio_reserve.h"
 #include "soc/uart_pins.h"
-#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 #include "driver/i2c_master.h"
 #include "driver/rmt_tx.h"
 #include "esp_random.h"
@@ -2629,7 +2629,7 @@ typedef enum { BOARD_NONE = 0, BOARD_CRUMB, BOARD_GHOSTBOARD, BOARD_POLTERGEIST,
                BOARD_BISCUIT_PRO, BOARD_BISCUIT_ULTRA, BOARD_BISCUIT_DUAL, BOARD_KOKO_V8,
                BOARD_MINI_V3, BOARD_AWOK_DUAL_C5, BOARD_WS_C6_LCD147,
                BOARD_WS_C5_LCD147, BOARD_WS_S3_TOUCH35, BOARD_LILYGO_TDISPLAY_C5,
-               BOARD_FREENOVE_S3_40 } board_t;
+               BOARD_FREENOVE_S3_40, BOARD_TP_GRANDE } board_t;
 typedef struct { const char *id, *name; int led_gpio, pixels; } board_def_t;
 static const board_def_t BOARDS[] = {
     [BOARD_NONE]          = { NULL, "generic", -1, 0 },
@@ -2660,10 +2660,14 @@ static const board_def_t BOARDS[] = {
     // Freenove ESP32-S3 Display 4.0" (FNK0104S): told apart by its FT6336 on I2C 16/15 and its ST7796's ID read
     // (lcd_probe_freenove40). 320x480 touch screen, one WS2812 on GPIO 42.
     [BOARD_FREENOVE_S3_40] = { "freenove_s3_disp40", "Freenove ESP32-S3 Display 4.0", 42, 1 },
+    // ThingPulse Color Kit Grande (ESP32-WROVER): told apart by its FT6236 on I2C 23/22 (lcd_probe_grande). A second
+    // hub: 320x480 ILI9488 touch screen, no LED, no battery.
+    [BOARD_TP_GRANDE]     = { "thingpulse_grande", "ThingPulse Color Kit Grande", -1, 0 },
 };
 static board_t s_board = BOARD_NONE;
 /// The Freenove 4.0 is the fleet's head screen: it only listens for node adverts and never wardrives itself.
-static bool board_scans(void) { return s_board != BOARD_FREENOVE_S3_40; }
+static bool board_is_hub(void) { return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE; }
+static bool board_scans(void) { return !board_is_hub(); }
 static bool board_is_awok(void) { return s_board == BOARD_AWOK_DUAL_C5; }
 static bool board_gps14(void) {   // GPS on GPIO 14 (GhostESP / Marauder configs: GPS_UART_RX_PIN 14)
     return s_board == BOARD_AWOK_DUAL_C5 || s_board == BOARD_MINI_V3 || s_board == BOARD_KOKO_V8;
@@ -2671,7 +2675,7 @@ static bool board_gps14(void) {   // GPS on GPIO 14 (GhostESP / Marauder configs
 static volatile int s_batt_pct = -1;    // state of charge, -1 = unknown
 static volatile int s_batt_mv = 0;
 
-#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 #define LED_MAX 6
 
 // ── LED ring: 800 kHz WS2812 (40 MHz ticks: one = 28 high / 20 low, zero = 10 / 38), GRB ──
@@ -2961,7 +2965,7 @@ static void head_alarm(const char *label) {
 }
 
 static void cmd_roost(void) {
-    if (s_board != BOARD_FREENOVE_S3_40 || !lcd_running()) { send_line("roost: only the head board roosts"); return; }
+    if (!board_is_hub() || !lcd_running()) { send_line("roost: only the head board roosts"); return; }
     send_line("roost: nest screen for 3 s, then deep sleep. Press BOOT to wake.");
     roost_now();
 }
@@ -3290,6 +3294,10 @@ static bool board_pin_busy(int gpio) {
         static const int8_t FNV40[] = { 1, 9, 10, 11, 12, 13, 15, 16, 18, 38, 39, 40, 41, 42, 45, 46, 47, 48 };
         for (size_t i = 0; i < sizeof(FNV40); i++) if (FNV40[i] == gpio) return true;
     }
+    if (s_board == BOARD_TP_GRANDE) {   // screen bus, reset, backlight, touch I2C
+        static const int8_t TPG[] = { 2, 4, 5, 15, 18, 19, 22, 23, 32 };
+        for (size_t i = 0; i < sizeof(TPG); i++) if (TPG[i] == gpio) return true;
+    }
     return gpio < 0;
 }
 
@@ -3303,6 +3311,8 @@ static bool pin_off_limits(int gpio) {
     static const int8_t NO[] = { 4, 5, 8, 9, 12, 13, 15 };
 #elif CONFIG_IDF_TARGET_ESP32S3
     static const int8_t NO[] = { 0, 3, 19, 20, 45, 46 };
+#elif CONFIG_IDF_TARGET_ESP32
+    static const int8_t NO[] = { 0, 1, 3, 6, 7, 8, 9, 10, 11, 16, 17 };   // boot, console, flash, PSRAM
 #else
     static const int8_t NO[] = { 2, 8, 9, 18, 19 };
 #endif
@@ -3378,6 +3388,8 @@ static const board_t PICKABLE[] = {
     BOARD_GHOSTBOARD, BOARD_WS_C6_LCD147,
 #elif CONFIG_IDF_TARGET_ESP32S3
     BOARD_WS_S3_TOUCH35, BOARD_FREENOVE_S3_40,
+#elif CONFIG_IDF_TARGET_ESP32
+    BOARD_TP_GRANDE,
 #endif
     BOARD_NONE,
 };
@@ -3442,11 +3454,17 @@ static bool ghost_cs_pulled_up(void) {
 static bool s_has_ws35;   // the S3 3.5's touch, power and expander chips answered on I2C 8/7
 static bool s_has_fnv40;  // the Freenove 4.0's FT6336 answered on I2C 16/15 and its ST7796 its ID read
 #endif
+#if CONFIG_IDF_TARGET_ESP32
+static bool s_has_tpg;    // the ThingPulse Grande's FT6236 answered on I2C 23/22 (or its ILI9488 its ID read)
+#endif
 
 static board_t board_detect(void) {
 #if CONFIG_IDF_TARGET_ESP32S3
     if (s_has_ws35) return BOARD_WS_S3_TOUCH35;
     if (s_has_fnv40) return BOARD_FREENOVE_S3_40;
+#endif
+#if CONFIG_IDF_TARGET_ESP32
+    if (s_has_tpg) return BOARD_TP_GRANDE;
 #endif
 #if CONFIG_IDF_TARGET_ESP32C6
     if (s_is_ghost) return BOARD_GHOSTBOARD;
@@ -3520,7 +3538,7 @@ static void sdx_deleted(const char *name) {
     else s_sdx.t_last = sdx_now();   // the next run's reads come shortly
 }
 
-#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 // What the transfer screen shows (lcd_fill): only while a host holds the board.
 static void sdx_fill(lcd_status_t *st) {
     uint32_t now = sdx_now(), last = s_sdx.t_last, sent = s_sdx.sent_at;
@@ -3611,7 +3629,7 @@ static void board_caps_set(const board_def_t *b) {
         // model= (read only when board= is missing). board_name= still names it.
         bool newer = b == &BOARDS[BOARD_WS_C6_LCD147] || b == &BOARDS[BOARD_WS_C5_LCD147] ||
                      b == &BOARDS[BOARD_WS_S3_TOUCH35] || b == &BOARDS[BOARD_LILYGO_TDISPLAY_C5] ||
-                     b == &BOARDS[BOARD_FREENOVE_S3_40];
+                     b == &BOARDS[BOARD_FREENOVE_S3_40] || b == &BOARDS[BOARD_TP_GRANDE];
         int n = newer ? snprintf(caps, sizeof(caps), "board=generic model=%s board_name=", b->id)
                       : snprintf(caps, sizeof(caps), "board=%s board_name=", b->id);
         int start = n;
@@ -3656,6 +3674,9 @@ static void board_init(void) {
         if (picked == BOARD_WS_S3_TOUCH35) s_has_ws35 = lcd_probe_ws35();
         else if (picked == BOARD_FREENOVE_S3_40) s_has_fnv40 = lcd_probe_freenove40(true);
 #endif
+#if CONFIG_IDF_TARGET_ESP32
+        if (picked == BOARD_TP_GRANDE) s_has_tpg = lcd_probe_grande(true);
+#endif
     } else {
 #if CONFIG_IDF_TARGET_ESP32C5
     // The T-Display C5 first: the other screen probes would drive its pins (its panel reset sits on 23, the bus the
@@ -3688,6 +3709,9 @@ static void board_init(void) {
 #if CONFIG_IDF_TARGET_ESP32S3
     s_has_ws35 = lcd_probe_ws35();
     if (!s_has_ws35) s_has_fnv40 = lcd_probe_freenove40(false);
+#endif
+#if CONFIG_IDF_TARGET_ESP32
+    s_has_tpg = lcd_probe_grande(false);
 #endif
     }
     s_board = picked != BOARD_NONE ? picked : board_detect();
@@ -3765,6 +3789,15 @@ static void board_init(void) {
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);   // its WS2812 loaded the saved stealth setting above: the screen follows it
+    }
+#endif
+#if CONFIG_IDF_TARGET_ESP32
+    if (s_board == BOARD_TP_GRANDE) {   // the second hub: screen and FT6236 touch, no battery, no LED
+        screen_prefs_load();
+        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_set_touch_handler(on_touch);
+        lcd_set_rename_handler(cn_on_rename);
+        lcd_set_stealth(s_led_stealth);
     }
 #endif
     heap_check("boot: after LED start");
@@ -5347,7 +5380,7 @@ static void ext_build(void) {
 #endif
     bool screen = s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5 ||
                   s_board == BOARD_POLTERGEIST || s_board == BOARD_WS_C6_LCD147 || s_board == BOARD_WS_C5_LCD147 ||
-                  s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40;
+                  s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE;
     uint8_t *b = s_ext + 2;
     memset(b, 0, 6);
     s_ext[0] = EXT_UUID16 & 0xFF; s_ext[1] = EXT_UUID16 >> 8;
@@ -5454,7 +5487,7 @@ static void beacon_tick(struct ble_npl_event *ev) {
 // the advert extras above): the head's big screen shows them all at once, so the phone can stay in a pocket.
 // Listening only — no links, no commands, nothing asked of any node. The scan is active (the status bytes ride in
 // scan responses) but low duty (~25%), and it yields the one scanner to the BT survey whenever a host runs one.
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 #define NW_MAX LCD_NODES_MAX
 #define NW_DEAD_MS 90000   // a crow quiet this long has dropped: it stays on the Murder screen, dimmed, out of coverage
 typedef struct {
@@ -5628,7 +5661,7 @@ static void cmd_nodename(const char *arg) {
 static portMUX_TYPE s_nw_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_nw_scan;   // our discovery is on the air
 
-static bool nodes_head(void) { return s_board == BOARD_FREENOVE_S3_40; }
+static bool nodes_head(void) { return board_is_hub(); }
 
 static void nw_update(const struct ble_gap_disc_desc *d) {
     struct ble_hs_adv_fields f;

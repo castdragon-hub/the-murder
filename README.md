@@ -4,6 +4,10 @@ The Murder is a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveE
 a Freenove ESP32-S3 Display 4.0" that doesn't scan itself. It listens to the scanning nodes over Bluetooth and shows
 them all at once. Every node is a **crow**; together they're the murder.
 
+A second hub board works too: the **ThingPulse Color Kit Grande** (ESP32-WROVER, 3.5" 320x480 ILI9488, FT6236 touch).
+Build it with `idf.py -B build-esp32 -DIDF_TARGET=esp32 -DSDKCONFIG=sdkconfig.esp32 build`; it finds itself at boot
+(or send `board thingpulse_grande`). The hub's background is a pencil crow skull over the radar.
+
 What the hub adds:
 - **Murder Status:** a 3x3 grid of crow tiles per page (swipe for more), over a dark radar sweep. Each tile shows the
   crow's nickname, its count, the band it's searching, temperature and signal. Dropped crows stay on screen, dimmed.

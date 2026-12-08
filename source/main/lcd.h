@@ -109,6 +109,9 @@ bool lcd_probe_ws35(void);
 /// The panel's own ID read then tells the 4.0" ST7796 from the 2.8" sibling's ILI9341 on the same pins. Keeps the
 /// I2C bus (touch) and the panel when it is one.
 bool lcd_probe_freenove40(bool stored);
+/// ThingPulse Color Kit Grande (ESP32): its FT6236 on I2C 23/22 (or the ILI9488 answering its ID read), or `stored`
+/// (`board thingpulse_grande`). Opens the 320x480 panel at 18-bit color and starts the touch task.
+bool lcd_probe_grande(bool stored);
 /// The S3 3.5's battery through its AXP2101: false when no battery is connected (or on any other board).
 bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
