@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Murder — Flasher</title>
+<meta name="description" content="Flash The Murder hub firmware to a Freenove ESP32-S3 4.0&quot; or a ThingPulse Color Kit Grande, right from your browser.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080c1e'/%3E%3Cpath d='M20 6c4 0 7 3 7 7 0 3-2 5-4 6l1 4-5-2c-5 0-9-3-9-8 0-4 3-7 7-7z' fill='none' stroke='%23ffc428' stroke-width='1.5'/%3E%3Ccircle cx='21' cy='13' r='1.6' fill='%23ffc428'/%3E%3Cpath d='M13 15 4 20l9-1z' fill='%23ffc428'/%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#060814;
+    --panel:rgba(12,18,38,0.82);
+    --edge:#1b2c50;
+    --gold:#ffc428;
+    --cyan:#35d0ff;
+    --text:#dfe6f5;
+    --dim:#7d8aa8;
+    --green:#36e07a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    min-height:100vh;
+    font-family:'Share Tech Mono',monospace;
+    color:var(--text);
+    background:
+      radial-gradient(ellipse at 50% -10%, rgba(53,208,255,0.12), transparent 55%),
+      linear-gradient(180deg,#0a1024 0%,#060814 55%,#03040a 100%);
+    overflow-x:hidden;
+  }
+  /* faint radar rings behind everything, echoing the hub screen */
+  body::before{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:0.5;
+    background:
+      radial-gradient(circle at 50% 42%, transparent 58px, rgba(53,208,255,0.06) 59px, transparent 61px),
+      radial-gradient(circle at 50% 42%, transparent 118px, rgba(53,208,255,0.05) 119px, transparent 121px),
+      radial-gradient(circle at 50% 42%, transparent 178px, rgba(53,208,255,0.04) 179px, transparent 181px),
+      radial-gradient(circle at 50% 42%, transparent 238px, rgba(53,208,255,0.03) 239px, transparent 241px);
+  }
+  .wrap{position:relative;z-index:1;max-width:680px;margin:0 auto;padding:48px 20px 64px;}
+  header{text-align:center;margin-bottom:8px;}
+  .skull{font-size:58px;line-height:1;filter:drop-shadow(0 0 14px rgba(255,196,40,0.35));}
+  h1{
+    font-family:'Orbitron',sans-serif;font-weight:900;
+    letter-spacing:6px;font-size:34px;margin:10px 0 2px;
+    color:var(--gold);text-shadow:0 0 18px rgba(255,196,40,0.4);
+  }
+  .tag{color:var(--dim);letter-spacing:3px;font-size:13px;text-transform:uppercase;}
+  .ver{color:var(--cyan);font-size:12px;letter-spacing:2px;margin-top:6px;}
+
+  .panel{
+    background:var(--panel);border:1px solid var(--edge);border-radius:14px;
+    padding:24px 22px;margin-top:26px;backdrop-filter:blur(3px);
+  }
+  .panel h2{
+    font-family:'Orbitron',sans-serif;font-size:14px;letter-spacing:3px;
+    color:var(--cyan);margin:0 0 14px;text-transform:uppercase;
+  }
+  .flash-row{text-align:center;padding:10px 0 4px;}
+  esp-web-install-button{--esp-tools-button-color:#060814;}
+  .btn{
+    display:inline-block;cursor:pointer;border:none;border-radius:10px;
+    background:linear-gradient(180deg,#ffd45e,#ffb400);color:#201400;
+    font-family:'Orbitron',sans-serif;font-weight:700;letter-spacing:2px;
+    font-size:15px;padding:15px 30px;text-transform:uppercase;
+    box-shadow:0 6px 22px rgba(255,180,0,0.28);
+  }
+  .btn:hover{filter:brightness(1.07);}
+  .unsupported{color:#ff6b6b;margin-top:12px;font-size:13px;}
+  .hint{color:var(--dim);font-size:12.5px;text-align:center;margin-top:14px;line-height:1.6;}
+
+  .boards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:4px;}
+  @media(max-width:520px){.boards{grid-template-columns:1fr;}}
+  .board{border:1px solid var(--edge);border-radius:10px;padding:14px;}
+  .board .name{color:var(--gold);font-size:13px;letter-spacing:1px;}
+  .board .chip{color:var(--cyan);font-size:11px;margin-top:3px;}
+  .board .note{color:var(--dim);font-size:11.5px;margin-top:8px;line-height:1.5;}
+
+  ol{color:var(--text);font-size:13.5px;line-height:1.9;padding-left:22px;margin:4px 0;}
+  ol b{color:var(--gold);}
+  code{background:#0c1430;border:1px solid var(--edge);border-radius:4px;padding:1px 6px;color:var(--cyan);font-size:12px;}
+  .warn{color:#ffb86b;font-size:12.5px;line-height:1.6;margin-top:12px;}
+  footer{text-align:center;color:var(--dim);font-size:12px;margin-top:34px;line-height:1.8;}
+  footer a{color:var(--cyan);text-decoration:none;}
+  footer a:hover{text-decoration:underline;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="skull">&#128128;</div>
+    <h1>THE MURDER</h1>
+    <div class="tag">Hub firmware flasher</div>
+    <div class="ver">v1.2.0</div>
+  </header>
+
+  <div class="panel">
+    <h2>Flash your hub</h2>
+    <div class="flash-row">
+      <esp-web-install-button manifest="./manifest.json">
+        <button class="btn" slot="activate">&#9889; Connect &amp; Flash</button>
+        <span slot="unsupported" class="unsupported">
+          Your browser can't flash over USB. Use <b>Chrome</b> or <b>Edge</b> on a desktop.
+        </span>
+        <span slot="not-allowed" class="unsupported">
+          Flashing isn't allowed on this page. Open it over <b>https</b>.
+        </span>
+      </esp-web-install-button>
+    </div>
+    <p class="hint">
+      Plug the hub into USB, click the button, and pick its serial port.<br>
+      The installer detects the chip and flashes the matching build — the crow nicknames and
+      dashboard password are erased on a fresh install.
+    </p>
+  </div>
+
+  <div class="panel">
+    <h2>Supported boards</h2>
+    <div class="boards">
+      <div class="board">
+        <div class="name">Freenove ESP32-S3 Display 4.0&quot;</div>
+        <div class="chip">ESP32-S3 &middot; 320&times;480 ST7796</div>
+        <div class="note">The original hub. FT6336 touch, WS2812, battery gauge.</div>
+      </div>
+      <div class="board">
+        <div class="name">ThingPulse Color Kit Grande</div>
+        <div class="chip">ESP32 &middot; 320&times;480 ILI9488</div>
+        <div class="note">Second hub. FT6236 touch, no battery gauge. USB powered.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>How it works</h2>
+    <ol>
+      <li>Open this page in <b>Chrome</b> or <b>Edge</b> on a computer.</li>
+      <li>Plug a hub board into a USB port.</li>
+      <li>Click <b>Connect &amp; Flash</b> and choose the board's serial port.</li>
+      <li>Let it finish, then the hub reboots into The Murder.</li>
+    </ol>
+    <p class="warn">
+      This is a full install: it replaces everything and resets saved settings. To update a hub
+      and keep its settings instead, use the <code>-update.bin</code> file from the release with
+      <code>esptool write-flash 0x20000</code>.
+    </p>
+  </div>
+
+  <footer>
+    <a href="https://github.com/castdragon-hub/the-murder">Source &amp; releases on GitHub</a><br>
+    The Murder is a fork of WardriveESP by RocketGod.
+  </footer>
+</div>
+
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+</body>
+</html>
