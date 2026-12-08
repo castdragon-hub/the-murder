@@ -1824,7 +1824,7 @@ static void upper(char *d, size_t n, const char *s) {
 static void crow_tile(int x, int y, int w, int h, const lcd_node_t *n) {
     bool off = node_stale(n);
     uint16_t tc = dimc(crow_color(n->type), off);
-    rrect(x, y, w, h, 8, C_CROWBOX, HAVE_CROW ? 14 : 16);
+    rrect(x, y, w, h, 8, C_CROWBOX, HAVE_CROW ? 9 : 16);   // see-through: the skull shows behind the grid
     rrect_line(x, y, w, h, 8, 1, dimc(RGB(46, 74, 128), off), 16);
     rrect(x + 4, y + 8, 4, h - 16, 2, tc, 16);   // the type's accent bar
     const int lx = x + 13, rw = w - 18;          // text area right of the bar
@@ -2236,7 +2236,7 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
             if (al) {
                 uint16_t cc = crow_rgb[cy * CROW_W + cx];
                 int ca = al;
-                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 60 >> 8; }   // behind the grid: grey ghost
+                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 115 >> 8; }   // behind the grid: grey ghost, still plain to see
                 p = over565(p, cc, ca);
             }
 #endif

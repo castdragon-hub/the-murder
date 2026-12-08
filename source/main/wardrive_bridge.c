@@ -87,6 +87,9 @@
 static const char *TAG = "WardriveESP";
 
 #define FW_VERSION     "1.7.12"
+// The Murder's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
+// version the phone app compares for updates. Bump this with every Murder release (and tag it vMAJOR.MINOR.PATCH).
+#define MURDER_VERSION "Murder 1.1.0"
 // Shown by `info` and the boot log only. Never part of FW_VERSION: the apps compare versions number by number, so
 // "1.6.6-dev" would read as 1.6.0 and get offered the published firmware as an "update".
 #define FW_TAG         ""
@@ -3739,14 +3742,14 @@ static void board_init(void) {
     if (s_board == BOARD_GHOSTBOARD) sdrun_init_bus(b->id, b->name, FW_VERSION, 19, 20, 18, 23);
     // Waveshare 1.47: the screen (its LED ring loaded the saved stealth setting above). Its card slot stays unused:
     // with no GPS an offline run could never start.
-    if (s_board == BOARD_WS_C6_LCD147) lcd_start(b->name, FW_VERSION, lcd_fill);
+    if (s_board == BOARD_WS_C6_LCD147) lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
 #endif
 #if CONFIG_IDF_TARGET_ESP32C5
     if (s_board == BOARD_POLTERGEIST) display_start(b->name, FW_VERSION, display_fill);
     // Waveshare C5 1.47: the screen only, its card slot unused like the C6 one's (no GPS, so no offline runs).
-    if (s_board == BOARD_WS_C5_LCD147) lcd_start(b->name, FW_VERSION, lcd_fill);
+    if (s_board == BOARD_WS_C5_LCD147) lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
     if (s_board == BOARD_LILYGO_TDISPLAY_C5) {   // the screen and its touch panel; no card slot, no LED ring
-        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         if (lcd_touch_start(s_tdc5_bus)) lcd_set_touch_handler(on_touch);   // touch variant: wakes on the first touch
         // Right button (BOOT 28) = next page / hold for dark, left (IO0) = back. Bench 2026-11-23.
         if (lcd_buttons_start(28, 0)) lcd_set_touch_handler(on_touch);
@@ -3758,7 +3761,7 @@ static void board_init(void) {
         }
     }
     if (s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5) {
-        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         if (s_board != BOARD_MINI_V3 && lcd_touch_start_spi()) lcd_set_touch_handler(on_touch);
         sdrun_init(b->id, b->name, FW_VERSION);   // the card mounts in the background (the slot on the screen's bus)
         nvs_handle_t h;   // no ring to load it: the screen takes the saved stealth setting itself
@@ -3773,7 +3776,7 @@ static void board_init(void) {
     if (s_board == BOARD_WS_S3_TOUCH35) {
         battery_read();   // a LiPo on its AXP2101, if one is connected
         screen_prefs_load();
-        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         lcd_set_touch_handler(on_touch);
         nvs_handle_t h;   // no ring to load it: the screen takes the saved stealth setting itself
         uint8_t v;
@@ -3785,7 +3788,7 @@ static void board_init(void) {
     if (s_board == BOARD_FREENOVE_S3_40) {   // the screen and its FT6336 touch; no battery gauge (an ADC divider only)
         screen_prefs_load();
         battery_read();   // a LiPo on its battery connector, if one is plugged in
-        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);   // its WS2812 loaded the saved stealth setting above: the screen follows it
@@ -3794,7 +3797,7 @@ static void board_init(void) {
 #if CONFIG_IDF_TARGET_ESP32
     if (s_board == BOARD_TP_GRANDE) {   // the second hub: screen and FT6236 touch, no battery, no LED
         screen_prefs_load();
-        lcd_start(b->name, FW_VERSION, lcd_fill);
+        lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);

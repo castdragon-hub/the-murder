@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
     memset(&f, 0, sizeof(f));
     f.w = 320; f.h = 480; f.touch = true;
     f.board = "Freenove ESP32-S3 Display 4.0";
-    f.version = "1.7.12";
+    f.version = "Murder 1.1.0";
     f.t0 = 1000;
     f.theme = 3;   // red
     f.zoom = -1;
