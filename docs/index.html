@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>The Murder — Flasher</title>
-<meta name="description" content="Flash The Murder hub firmware to a Freenove ESP32-S3 4.0&quot; or a ThingPulse Color Kit Grande, right from your browser.">
+<meta name="description" content="Flash The Murder hub firmware to a Freenove ESP32-S3 4.0&quot;, a ThingPulse Color Kit Grande or a Cheap Yellow Display (2.8&quot; or 3.5&quot;), right from your browser.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080c1e'/%3E%3Cpath d='M20 6c4 0 7 3 7 7 0 3-2 5-4 6l1 4-5-2c-5 0-9-3-9-8 0-4 3-7 7-7z' fill='none' stroke='%23ffc428' stroke-width='1.5'/%3E%3Ccircle cx='21' cy='13' r='1.6' fill='%23ffc428'/%3E%3Cpath d='M13 15 4 20l9-1z' fill='%23ffc428'/%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -72,7 +72,17 @@
 
   .boards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:4px;}
   @media(max-width:520px){.boards{grid-template-columns:1fr;}}
-  .board{border:1px solid var(--edge);border-radius:10px;padding:14px;}
+  .board{border:1px solid var(--edge);border-radius:10px;padding:14px;cursor:pointer;display:block;
+    transition:border-color .15s,box-shadow .15s;}
+  .board input{display:none;}
+  .board:hover{border-color:#2d4778;}
+  .board.sel{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 18px rgba(255,196,40,0.18);}
+  .modes{display:flex;gap:10px;justify-content:center;margin:2px 0 18px;flex-wrap:wrap;}
+  .mode{border:1px solid var(--edge);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:12.5px;
+    letter-spacing:1px;color:var(--dim);}
+  .mode input{display:none;}
+  .mode.sel{border-color:var(--cyan);color:var(--cyan);box-shadow:0 0 12px rgba(53,208,255,0.2);}
+  .picked{text-align:center;color:var(--gold);font-size:13px;letter-spacing:1px;margin-bottom:12px;}
   .board .name{color:var(--gold);font-size:13px;letter-spacing:1px;}
   .board .chip{color:var(--cyan);font-size:11px;margin-top:3px;}
   .board .note{color:var(--dim);font-size:11.5px;margin-top:8px;line-height:1.5;}
@@ -96,9 +106,40 @@
   </header>
 
   <div class="panel">
-    <h2>Flash your hub</h2>
+    <h2>1 &middot; Pick your hub board</h2>
+    <div class="boards" id="boards">
+      <label class="board sel"><input type="radio" name="board" value="freenove" checked>
+        <div class="name">Freenove ESP32-S3 Display 4.0&quot;</div>
+        <div class="chip">ESP32-S3 &middot; 320&times;480 ST7796</div>
+        <div class="note">The original hub. FT6336 touch, WS2812, battery gauge.</div>
+      </label>
+      <label class="board"><input type="radio" name="board" value="grande">
+        <div class="name">ThingPulse Color Kit Grande</div>
+        <div class="chip">ESP32 &middot; 320&times;480 ILI9488</div>
+        <div class="note">Second hub. FT6236 touch, no battery gauge. USB powered.</div>
+      </label>
+      <label class="board"><input type="radio" name="board" value="cyd28">
+        <div class="name">CYD 2.8&quot; (ESP32-2432S028)</div>
+        <div class="chip">ESP32 &middot; 240&times;320 ILI9341</div>
+        <div class="note">"Cheap Yellow Display". XPT2046 resistive touch, six crows to a page.</div>
+      </label>
+      <label class="board"><input type="radio" name="board" value="cyd35">
+        <div class="name">CYD 3.5&quot; (ESP32-3248S035)</div>
+        <div class="chip">ESP32 &middot; 320&times;480 ST7796</div>
+        <div class="note">"Cheap Yellow Display". Resistive (R) or capacitive (C) model.</div>
+      </label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>2 &middot; Install</h2>
+    <div class="modes" id="modes">
+      <label class="mode sel"><input type="radio" name="mode" value="full" checked>Full install (erases settings)</label>
+      <label class="mode"><input type="radio" name="mode" value="update">Update (keeps settings)</label>
+    </div>
+    <div class="picked" id="picked"></div>
     <div class="flash-row">
-      <esp-web-install-button manifest="./manifest.json">
+      <esp-web-install-button id="installer" manifest="./manifests/freenove-full.json">
         <button class="btn" slot="activate">&#9889; Connect &amp; Flash</button>
         <span slot="unsupported" class="unsupported">
           Your browser can't flash over USB. Use <b>Chrome</b> or <b>Edge</b> on a desktop.
@@ -108,41 +149,28 @@
         </span>
       </esp-web-install-button>
     </div>
-    <p class="hint">
-      Plug the hub into USB, click the button, and pick its serial port.<br>
-      The installer detects the chip and flashes the matching build — the crow nicknames and
-      dashboard password are erased on a fresh install.
-    </p>
-  </div>
-
-  <div class="panel">
-    <h2>Supported boards</h2>
-    <div class="boards">
-      <div class="board">
-        <div class="name">Freenove ESP32-S3 Display 4.0&quot;</div>
-        <div class="chip">ESP32-S3 &middot; 320&times;480 ST7796</div>
-        <div class="note">The original hub. FT6336 touch, WS2812, battery gauge.</div>
-      </div>
-      <div class="board">
-        <div class="name">ThingPulse Color Kit Grande</div>
-        <div class="chip">ESP32 &middot; 320&times;480 ILI9488</div>
-        <div class="note">Second hub. FT6236 touch, no battery gauge. USB powered.</div>
-      </div>
-    </div>
+    <p class="hint" id="modehint"></p>
   </div>
 
   <div class="panel">
     <h2>How it works</h2>
     <ol>
       <li>Open this page in <b>Chrome</b> or <b>Edge</b> on a computer.</li>
-      <li>Plug a hub board into a USB port.</li>
+      <li>Pick your board, then <b>Full install</b> (first time) or <b>Update</b>.</li>
+      <li>Plug the board into a USB port.</li>
       <li>Click <b>Connect &amp; Flash</b> and choose the board's serial port.</li>
       <li>Let it finish, then the hub reboots into The Murder.</li>
     </ol>
     <p class="warn">
-      This is a full install: it replaces everything and resets saved settings. To update a hub
-      and keep its settings instead, use the <code>-update.bin</code> file from the release with
-      <code>esptool write-flash 0x20000</code>.
+      A full install replaces everything and resets saved settings (crow nicknames, the dashboard
+      password). Update writes only the app at <code>0x20000</code>, so the hub keeps them; use it on
+      a board that already runs The Murder. The Grande and both CYDs are all plain ESP32 chips, so
+      the installer can't tell them apart: pick the right board above.
+    </p>
+    <p class="warn">
+      CYD batches differ. If the colors look inverted, send <code>lcd invert on</code> over USB; if
+      taps land in the wrong place, try <code>lcd flip x</code>, <code>lcd flip y</code>,
+      <code>lcd flip xy</code> or add <code>swap</code>.
     </p>
   </div>
 
@@ -153,5 +181,24 @@
 </div>
 
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<script>
+  const NAMES = { freenove: 'Freenove ESP32-S3 Display 4.0"', grande: 'ThingPulse Color Kit Grande',
+                  cyd28: 'CYD 2.8" (ESP32-2432S028)', cyd35: 'CYD 3.5" (ESP32-3248S035)' };
+  const HINTS = {
+    full: 'Plug the board into USB, click the button and pick its serial port. Everything is replaced: crow nicknames and the dashboard password are erased.',
+    update: 'For a board already running The Murder: only the app is written, at 0x20000. Crow nicknames, the dashboard password and other settings stay.'
+  };
+  function pick() {
+    const b = document.querySelector('input[name=board]:checked').value;
+    const m = document.querySelector('input[name=mode]:checked').value;
+    document.getElementById('installer').setAttribute('manifest', './manifests/' + b + '-' + m + '.json');
+    document.getElementById('picked').textContent = (m === 'full' ? 'Full install' : 'Update') + ' \u2192 ' + NAMES[b];
+    document.getElementById('modehint').textContent = HINTS[m];
+    document.querySelectorAll('.board').forEach(l => l.classList.toggle('sel', l.querySelector('input').checked));
+    document.querySelectorAll('.mode').forEach(l => l.classList.toggle('sel', l.querySelector('input').checked));
+  }
+  document.querySelectorAll('input[name=board], input[name=mode]').forEach(i => i.addEventListener('change', pick));
+  pick();
+</script>
 </body>
 </html>

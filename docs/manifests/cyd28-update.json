@@ -1,0 +1,16 @@
+{
+  "name": "The Murder",
+  "version": "1.2.0",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "https://github.com/castdragon-hub/the-murder/releases/download/v1.2.0/the-murder-v1.2.0-cyd28-update.bin",
+          "offset": 131072
+        }
+      ]
+    }
+  ]
+}

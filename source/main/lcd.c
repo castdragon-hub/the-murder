@@ -20,6 +20,11 @@
 #include "esp_timer.h"
 #include "esp_efuse.h"
 #include "esp_sleep.h"
+#include "esp_idf_version.h"
+// IDF 6.1 renamed the deep-sleep GPIO wake call (PlatformIO builds use 6.1; idf.py builds use 6.0.1)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+#define esp_deep_sleep_enable_gpio_wakeup esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown
+#endif
 #include "soc/soc_caps.h"
 #if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32
 #include "driver/i2c_master.h"
@@ -48,6 +53,12 @@ __attribute__((unused)) static const pins_t PINS_FNV40 = { 13, 11, 12, 10, 46, -
 // ThingPulse Color Kit Grande (ESP32-WROVER): 3.5" ILI9488 on MISO 19 / MOSI 18 / SCLK 5, CS 15, DC 2, reset 4
 // (the pins SquachWatch's thingpulse_grande_user_setup.h drives it on). No card slot on the panel's bus.
 __attribute__((unused)) static const pins_t PINS_TPG = { 19, 18, 5, 15, 2, 4, -1, -1 };
+// "Cheap Yellow Display" 2.8" (ESP32-2432S028): ILI9341 on HSPI's own pins, MISO 12 / MOSI 13 / SCLK 14, CS 15, DC 2,
+// no reset line. Its XPT2046 touch sits on separate pins (bit-banged, see CYD28_T_*); the microSD has its own bus.
+__attribute__((unused)) static const pins_t PINS_CYD28 = { 12, 13, 14, 15, 2, -1, -1, -1 };
+// CYD 3.5" (ESP32-3248S035): ST7796 on the same pins. The resistive (R) model's XPT2046 shares the bus on CS 33; the
+// capacitive (C) model has a GT911 on I2C 33 / 32 instead.
+__attribute__((unused)) static const pins_t PINS_CYD35 = { 12, 13, 14, 15, 2, -1, 33, -1 };
 static const pins_t *s_pins = &PINS_C5;
 #define PIN_MISO     (s_pins->miso)
 #define PIN_MOSI     (s_pins->mosi)
@@ -205,6 +216,28 @@ __attribute__((unused)) static const init_t INIT_ILI9488[] = {
     { 0x11, 0, {0}, 120 },                // sleep out
 };
 
+// ST7796 on the CYD 3.5: the generic power-up (TFT_eSPI's ST7796 sequence), portrait, BGR order, 16-bit color,
+// inversion off. Some batches want it on: `lcd invert on`.
+__attribute__((unused)) static const init_t INIT_ST7796_CYD[] = {
+    { 0x01, 0, {0}, 120 },                // software reset
+    { 0x11, 0, {0}, 120 },                // sleep out
+    { 0xF0, 1, { 0xC3 }, 0 },             // command set control: unlock
+    { 0xF0, 1, { 0x96 }, 0 },
+    { 0x36, 1, { 0x48 }, 0 },             // MADCTL: MX + BGR (portrait)
+    { 0x3A, 1, { 0x55 }, 0 },             // 16 bits per pixel
+    { 0xB4, 1, { 0x01 }, 0 },             // 1-dot inversion
+    { 0xB6, 3, { 0x80, 0x02, 0x3B }, 0 }, // display function
+    { 0xE8, 8, { 0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33 }, 0 },
+    { 0xC1, 1, { 0x06 }, 0 },             // power control 2
+    { 0xC2, 1, { 0xA7 }, 0 },             // power control 3
+    { 0xC5, 1, { 0x18 }, 120 },           // VCOM
+    { 0xE0, 14, { 0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18, 0x1B }, 0 },
+    { 0xE1, 14, { 0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17, 0x1B }, 120 },
+    { 0xF0, 1, { 0x3C }, 0 },             // lock again
+    { 0xF0, 1, { 0x69 }, 120 },
+    { 0x20, 0, {0}, 0 },                  // inversion off
+};
+
 typedef struct {
     const char *name, *size;
     int w, h, xofs, yofs;                 // panel size and where it sits in the controller's memory
@@ -236,6 +269,12 @@ __attribute__((unused)) static const panel_t FNV40 = { "320x480 ST7796", "320x48
 // ThingPulse Grande: backlight GPIO 32, high is on. 26 MHz: its pins go through the GPIO matrix (not SPI2's own).
 __attribute__((unused)) static const panel_t TPG = { "320x480 ILI9488", "320x480", 320, 480, 0, 0, 32, false, 26666666,
                               INIT_ILI9488, sizeof(INIT_ILI9488) / sizeof(INIT_ILI9488[0]), true };
+// CYD 2.8: backlight GPIO 21, high is on. 40 MHz: its panel pins are HSPI's own (IO_MUX), not routed.
+__attribute__((unused)) static const panel_t CYD28 = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 21, false, 40000000,
+                              INIT_ILI9341, sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]), false };
+// CYD 3.5: backlight GPIO 27, high is on.
+__attribute__((unused)) static const panel_t CYD35 = { "320x480 ST7796", "320x480", 320, 480, 0, 0, 27, false, 40000000,
+                              INIT_ST7796_CYD, sizeof(INIT_ST7796_CYD) / sizeof(INIT_ST7796_CYD[0]), false };
 
 static const panel_t *s_panel;
 /// Either Waveshare 1.47 (C6 or C5): its card slot stays unused.
@@ -275,6 +314,8 @@ static volatile bool s_head;         // the last frame was the head's (node grid
 static volatile uint8_t s_head_nodes;
 static bool s_tp_flip_x, s_tp_flip_y;
 static volatile bool s_rot180, s_rot_dirty;   // hub screens turned 180 degrees; dirty = the panel hasn't been told yet
+static volatile bool s_invert;       // colors inverted (0x21): some CYD batches' panels need it
+static bool s_tp_swap;               // resistive touch: X and Y swapped (some CYD batches)
 
 // Channel activity from AP sightings (14 × 2.4 GHz, then 28 × 5 GHz). The counts themselves come from apcount via the
 // fill callback; "+N new" is the session count now minus ten seconds ago.
@@ -674,7 +715,8 @@ static void touch_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(25));
         int px = 0, py = 0, r = s_tp_read(&px, &py);
-        if (r == 1 && s_rot180) { px = LCD_W - 1 - px; py = LCD_H - 1 - py; }   // the panel is turned over
+        const int PW = s_panel ? s_panel->w : LCD_W, PH = s_panel ? s_panel->h : LCD_H;   // this panel's size
+        if (r == 1 && s_rot180) { px = PW - 1 - px; py = PH - 1 - py; }   // the panel is turned over
         uint32_t now = now_ms();
         if (r < 0 && down && now - last_seen > 150) r = 0;   // gone quiet mid-touch: the finger lifted
         if (r < 0) continue;
@@ -707,16 +749,16 @@ static void touch_task(void *arg) {
                 if (s_touch_fn) s_touch_fn(LCD_TOUCH_DISMISS);
                 else s_alert_until = now;
             } else if (s_head && s_zoom >= 0 && !s_renaming) {  // a crow's details: RENAME, or back
-                int sx = s_tp_flip_x ? LCD_W - 1 - x0 : x0, sy = s_tp_flip_y ? LCD_H - 1 - y0 : y0;
-                if (lcd_detail_key(sx, sy) == 'r') {
+                int sx = s_tp_flip_x ? PW - 1 - x0 : x0, sy = s_tp_flip_y ? PH - 1 - y0 : y0;
+                if (lcd_detail_key(sx, sy, PW) == 'r') {
                     s_edit_buf[0] = 0;
                     if (s_edit.named) { memcpy(s_edit_buf, s_edit.name, CROW_NICK); s_edit_buf[CROW_NICK] = 0; }
                     for (char *p = s_edit_buf; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
                     s_renaming = true;
                 } else s_zoom = -1;
             } else if (s_head && s_zoom >= 0) {                 // the rename screen: a key
-                int sx = s_tp_flip_x ? LCD_W - 1 - x0 : x0, sy = s_tp_flip_y ? LCD_H - 1 - y0 : y0;
-                char k = lcd_rename_key(sx, sy);
+                int sx = s_tp_flip_x ? PW - 1 - x0 : x0, sy = s_tp_flip_y ? PH - 1 - y0 : y0;
+                char k = lcd_rename_key(sx, sy, PW);
                 size_t n = strlen(s_edit_buf);
                 if (k == 0x1B) s_renaming = false;   // CANCEL: back to its details
                 else if (k == '\r') {
@@ -724,7 +766,7 @@ static void touch_task(void *arg) {
                     s_renaming = false;               // SAVE: back to its details, new name and all
                 } else if (k == '\b') { if (n) s_edit_buf[n - 1] = 0; }
                 else if (k && n < CROW_NICK) { s_edit_buf[n] = k; s_edit_buf[n + 1] = 0; }
-            } else if (s_head && (s_tp_flip_y ? LCD_H - 1 - y0 : y0) < 56) {   // the title bar: five taps roost
+            } else if (s_head && (s_tp_flip_y ? PH - 1 - y0 : y0) < lcd_title_h(PW)) {   // the title bar: five taps roost
                 if (now - s_roost_tap_ms > 2000) s_roost_taps = 0;
                 s_roost_tap_ms = now;
                 if (++s_roost_taps >= 5) {
@@ -733,14 +775,15 @@ static void touch_task(void *arg) {
                     else lcd_roost();
                 }
             } else if (s_head && s_page < s_pages - 2) {        // the Murder screen: open a crow to rename it
-                int sx = s_tp_flip_x ? LCD_W - 1 - x0 : x0, sy = s_tp_flip_y ? LCD_H - 1 - y0 : y0;
-                int k = lcd_node_slot(sx, sy);
+                int sx = s_tp_flip_x ? PW - 1 - x0 : x0, sy = s_tp_flip_y ? PH - 1 - y0 : y0;
+                int k = lcd_node_slot(sx, sy, PW);
                 ESP_LOGI(TAG, "touch: tap %d,%d -> tile %d", sx, sy, k);
-                if (k >= 0) k += s_page * MURDER_PER_PAGE;
+                if (k >= 0) k += s_page * lcd_murder_per_page(PW);
                 if (k >= 0 && k < s_head_nodes) { s_renaming = false; s_edit_take = true; s_zoom = (int8_t)k; }
             } else if (s_head && s_page == s_pages - 1) {       // the head's board page: the next color theme
-                int sy = s_tp_flip_y ? LCD_H - 1 - y0 : y0;
-                if (sy >= INFO_ROT_Y - 24 && sy < INFO_ROT_Y + 16) {   // its SCREEN row: flip the screen
+                int sy = s_tp_flip_y ? PH - 1 - y0 : y0;
+                const int ry = lcd_info_rot_y(PW);
+                if (LCD_HUB_SMALL(PW) ? sy >= ry - 16 && sy < ry + 6 : sy >= ry - 24 && sy < ry + 16) {   // its SCREEN row: flip the screen
                     if (s_touch_fn) s_touch_fn(LCD_TOUCH_ROTATE);
                     else lcd_set_rotate(!s_rot180);
                 } else if (s_touch_fn) s_touch_fn(LCD_TOUCH_THEME);
@@ -775,10 +818,28 @@ bool lcd_touch_start(void *i2c_bus) {
 #endif
 }
 
-#if CONFIG_IDF_TARGET_ESP32C5
-// ── XPT2046 resistive touch (Koko Marauder V8, AWOK Dual C5): on the panel's SPI bus, its own select (9) ──
+#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32
+// ── XPT2046 resistive touch (Koko Marauder V8, AWOK Dual C5, CYD 3.5 R): on the panel's SPI bus, its own select.
+// The CYD 2.8 wires it to pins of its own (CLK 25, MOSI 32, MISO 39, CS 33): there it's bit-banged. ──
 static spi_device_handle_t s_xpt;
+static int s_bb_clk = -1, s_bb_mosi, s_bb_miso, s_bb_cs;
+static bool s_xpt_cal;   // CYD panels: raw readings span ~200-3900, mapped onto the screen
+static int xpt_bb(uint8_t c) {
+    gpio_set_level(s_bb_cs, 0);
+    uint32_t in = 0;
+    for (int i = 0; i < 24; i++) {
+        gpio_set_level(s_bb_mosi, i < 8 ? (c >> (7 - i)) & 1 : 0);
+        esp_rom_delay_us(1);
+        gpio_set_level(s_bb_clk, 1);
+        esp_rom_delay_us(1);
+        in = (in << 1) | (uint32_t)gpio_get_level(s_bb_miso);
+        gpio_set_level(s_bb_clk, 0);
+    }
+    gpio_set_level(s_bb_cs, 1);
+    return (int)((in >> 3) & 0xFFF);
+}
 static int xpt_cmd(uint8_t c) {
+    if (s_bb_clk >= 0) return xpt_bb(c);
     spi_transaction_t t = { .length = 24, .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA };
     t.tx_data[0] = c;
     if (spi_device_polling_transmit(s_xpt, &t) != ESP_OK) return -1;
@@ -801,10 +862,41 @@ static int xpt_read(int *x, int *y) {
     lcd_bus_unlock();
     if (z < 0 || !ok) return -1;
     if (z <= 350) return 0;
-    *x = sx / 3 * s_panel->w / 4096;
-    *y = sy / 3 * s_panel->h / 4096;
+    int rx = sx / 3, ry = sy / 3;
+    if (s_tp_swap) { int t = rx; rx = ry; ry = t; }
+    if (s_xpt_cal) {   // 200-3900 raw across the glass
+        rx = (rx - 200) * 4096 / 3700; ry = (ry - 200) * 4096 / 3700;
+        rx = rx < 0 ? 0 : rx > 4095 ? 4095 : rx; ry = ry < 0 ? 0 : ry > 4095 ? 4095 : ry;
+    }
+    *x = rx * s_panel->w / 4096;
+    *y = ry * s_panel->h / 4096;
     return 1;
 }
+
+#if CONFIG_IDF_TARGET_ESP32
+// ── GT911 capacitive touch (CYD 3.5 C): I2C 33 / 32, at 0x5D or 0x14 (whichever its reset latched) ──
+#define CYD_TP_SDA 33
+#define CYD_TP_SCL 32
+static i2c_master_dev_handle_t s_gt;
+static int gt911_read(int *x, int *y) {
+    uint8_t reg[2] = { 0x81, 0x4E }, st = 0, p[4];
+    if (i2c_master_transmit_receive(s_gt, reg, 2, &st, 1, 30) != ESP_OK) return -1;
+    if (!(st & 0x80)) return 0;   // no fresh reading yet
+    int n = st & 0x0F;
+    int r = 0;
+    if (n >= 1) {
+        uint8_t r2[2] = { 0x81, 0x50 };
+        if (i2c_master_transmit_receive(s_gt, r2, 2, p, 4, 30) == ESP_OK) {
+            *x = p[0] | (p[1] << 8);
+            *y = p[2] | (p[3] << 8);
+            r = 1;
+        }
+    }
+    const uint8_t clr[3] = { 0x81, 0x4E, 0 };   // reading taken: the chip may write the next
+    (void)i2c_master_transmit(s_gt, clr, 3, 30);
+    return r;
+}
+#endif
 #endif
 
 // ── Buttons (T-Display C5: IO0 and BOOT 28, both to ground): the same pages without touch ──
@@ -890,6 +982,74 @@ bool lcd_touch_start_spi(void) {
     s_tp_any_axis = true;
     s_touch_ok = true;
     if (xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) { s_touch_ok = false; return false; }
+    return true;
+#endif
+}
+
+// ── CYD ("Cheap Yellow Display", ESP32): the 2.8 (ILI9341, 240x320) and the 3.5 (ST7796, 320x480). Picked by the
+// build (env cyd28 / cyd35), not found by probing: a CYD has no chip of its own to tell it apart. The panel's ID is
+// read and logged, then the panel is taken either way. ──
+bool lcd_probe_cyd(bool big) {
+#if !CONFIG_IDF_TARGET_ESP32
+    (void)big;
+    return false;
+#else
+    const panel_t *pn = big ? &CYD35 : &CYD28;
+    if (s_bus) return s_panel == pn;
+    s_pins = big ? &PINS_CYD35 : &PINS_CYD28;
+    if (PIN_TOUCH_CS >= 0) { gpio_set_direction(PIN_TOUCH_CS, GPIO_MODE_OUTPUT); gpio_set_level(PIN_TOUCH_CS, 1); }
+    spi_bus_config_t sb = { .mosi_io_num = PIN_MOSI, .miso_io_num = PIN_MISO, .sclk_io_num = PIN_SCLK,
+                            .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * SH * 2 + 16 };
+    if (spi_bus_initialize(HOST, &sb, SPI_DMA_CH_AUTO) != ESP_OK) { s_pins = &PINS_C5; return false; }
+    s_bus = true;
+    gpio_set_direction(PIN_DC, GPIO_MODE_OUTPUT);
+    gpio_set_level(PIN_DC, 1);
+    uint8_t r4[4] = {0};
+    if (add_device(CLK_READ_HZ, false) == ESP_OK) read_reg(0xD3, r4, 4, false);
+    snprintf(s_probe_note, sizeof(s_probe_note), "cyd%s: id4 %02x%02x%02x%02x", big ? "35" : "28", r4[0], r4[1], r4[2], r4[3]);
+    ESP_LOGI(TAG, "%s", s_probe_note);
+    if (add_device(pn->hz, false) != ESP_OK) { bus_release(); s_pins = &PINS_C5; return false; }
+    s_panel = pn;
+    s_xpt_cal = true;
+    s_tp_any_axis = false;
+    if (big) {
+        // The capacitive model first: a GT911 answering on I2C 33 / 32. Else the resistive model's XPT2046 on CS 33.
+        i2c_master_bus_config_t bc = { .i2c_port = -1, .sda_io_num = CYD_TP_SDA, .scl_io_num = CYD_TP_SCL,
+                                       .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+                                       .flags.enable_internal_pullup = true };
+        uint8_t addr = 0;
+        if (i2c_new_master_bus(&bc, &s_i2c) == ESP_OK) {
+            if (i2c_master_probe(s_i2c, 0x5D, 30) == ESP_OK) addr = 0x5D;
+            else if (i2c_master_probe(s_i2c, 0x14, 30) == ESP_OK) addr = 0x14;
+            if (addr) s_gt = i2c_dev(addr);
+            if (!s_gt) { i2c_del_master_bus(s_i2c); s_i2c = NULL; gpio_reset_pin(CYD_TP_SDA); gpio_reset_pin(CYD_TP_SCL); }
+        }
+        ESP_LOGI(TAG, "cyd35 touch: gt911 %s", s_gt ? (addr == 0x5D ? "at 0x5d" : "at 0x14") : "none, trying xpt2046 on CS 33");
+        if (s_gt) {
+            s_tp_read = gt911_read;
+            s_touch_ok = true;
+        } else {
+            gpio_set_direction(PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
+            gpio_set_level(PIN_TOUCH_CS, 1);
+            spi_device_interface_config_t dc = { .clock_speed_hz = 1000000, .mode = 0, .spics_io_num = PIN_TOUCH_CS, .queue_size = 1 };
+            if (spi_bus_add_device(HOST, &dc, &s_xpt) == ESP_OK) { s_tp_read = xpt_read; s_touch_ok = true; }
+            else s_xpt = NULL;
+        }
+    } else {
+        s_bb_clk = 25; s_bb_mosi = 32; s_bb_miso = 39; s_bb_cs = 33;
+        gpio_config_t out = { .pin_bit_mask = (1ULL << s_bb_clk) | (1ULL << s_bb_mosi) | (1ULL << s_bb_cs), .mode = GPIO_MODE_OUTPUT };
+        gpio_config(&out);
+        gpio_config_t in = { .pin_bit_mask = 1ULL << s_bb_miso, .mode = GPIO_MODE_INPUT };
+        gpio_config(&in);
+        gpio_set_level(s_bb_cs, 1);
+        gpio_set_level(s_bb_clk, 0);
+        int z1 = xpt_cmd(0xB1), x = xpt_cmd(0xD1);
+        (void)xpt_cmd(0xD0);
+        ESP_LOGI(TAG, "cyd28 touch: xpt2046 z1 %d x %d", z1, x);
+        s_tp_read = xpt_read;
+        s_touch_ok = true;
+    }
+    if (s_touch_ok && xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) s_touch_ok = false;
     return true;
 #endif
 }
@@ -1255,7 +1415,7 @@ static void gather(lcd_frame_t *f, uint32_t now) {
     f->theme = s_theme;
     s_head = f->st.head;
     s_head_nodes = f->st.n_nodes;
-    s_pages = (uint8_t)(f->st.head ? lcd_murder_pages(f->st.n_nodes) + 2 : 3);
+    s_pages = (uint8_t)(f->st.head ? lcd_murder_pages(f->st.n_nodes, s_panel->w) + 2 : 3);
     if (s_page >= s_pages) s_page = 0;   // crows dropped off: their page went
     if (s_edit_take) {                   // a crow was tapped: take its copy now
         if (s_zoom >= 0 && s_zoom < (int)f->st.n_nodes) s_edit = f->st.nodes[s_zoom];
@@ -1324,6 +1484,7 @@ static uint8_t panel_madctl(void) {
 static void rot_apply(void) {
     uint8_t m = panel_madctl() ^ (s_rot180 ? 0xC0 : 0);
     cmd(0x36, &m, 1);
+    cmd(s_invert ? 0x21 : 0x20, NULL, 0);
 }
 void lcd_set_rotate(bool flipped) {
     s_rot180 = flipped;
@@ -1331,6 +1492,13 @@ void lcd_set_rotate(bool flipped) {
     if (s_task) xTaskNotifyGive(s_task);
 }
 bool lcd_rotated(void) { return s_rot180; }
+void lcd_set_invert(bool on) {
+    s_invert = on;
+    s_rot_dirty = true;
+    if (s_task) xTaskNotifyGive(s_task);
+}
+bool lcd_inverted(void) { return s_invert; }
+void lcd_set_touch_swap(bool on) { s_tp_swap = on; }
 
 static void lcd_task(void *arg) {
     (void)arg;
@@ -1421,7 +1589,7 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
         if (cmd(in->c, in->p, in->n) != ESP_OK) { lcd_bus_unlock(); ESP_LOGW(TAG, "lcd didn't take its setup"); return; }
         if (in->ms) vTaskDelay(pdMS_TO_TICKS(in->ms));
     }
-    if (s_rot180) rot_apply();   // saved as turned over: before the first frame
+    if (s_rot180 || s_invert) rot_apply();   // saved as turned over (or inverted): before the first frame
     s_rot_dirty = false;
     s_t0 = now_ms();
     static lcd_frame_t f;

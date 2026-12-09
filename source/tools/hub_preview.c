@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
     crow(&c[8], "7F2A",   false, CROW_UNKNOWN, 0, 0, 0, -80, -128, 5, 0xFF, 0x09);
     crow(&c[9], "SPARE",  true,  CROW_DUAL, 0, 3, 1234, -60, 39, 1, 80, 0x0A);
     f.st.n_nodes = 10;
-    f.pages = (uint8_t)(lcd_murder_pages(f.st.n_nodes) + 2);
+    f.pages = (uint8_t)(lcd_murder_pages(f.st.n_nodes, f.w) + 2);
     for (int i = 0; i < LCD_COVER_N; i++) f.st.cover[i] = (uint8_t)(i % 5 ? 1 : 0);
 
     f.now = f.t0 + 1500;

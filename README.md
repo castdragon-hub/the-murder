@@ -8,6 +8,15 @@ A second hub board works too: the **ThingPulse Color Kit Grande** (ESP32-WROVER,
 Build it with `idf.py -B build-esp32 -DIDF_TARGET=esp32 -DSDKCONFIG=sdkconfig.esp32 build`; it finds itself at boot
 (or send `board thingpulse_grande`). The hub's background is a pencil crow skull over the radar.
 
+Two "Cheap Yellow Display" boards are hubs too, each with its own build (a CYD has no chip that identifies it):
+- **CYD 2.8"** (ESP32-2432S028, 240x320 ILI9341, XPT2046 touch): the hub's pages laid out for the smaller screen, six
+  crows to a page (2 across, 3 down), and the radar without the crow art.
+- **CYD 3.5"** (ESP32-3248S035, 320x480 ST7796): the same screens as the other hubs. Works with the resistive (R,
+  XPT2046) and capacitive (C, GT911) models.
+
+CYD batches differ: if the colors look inverted, send `lcd invert on` over USB; if taps land in the wrong place, use
+`lcd flip x|y|xy` and add `swap` if the axes are crossed. Both settings are saved.
+
 What the hub adds:
 - **Murder Status:** a 3x3 grid of crow tiles per page (swipe for more), over a dark radar sweep. Each tile shows the
   crow's nickname, its count, the band it's searching, temperature and signal. Dropped crows stay on screen, dimmed.
@@ -24,7 +33,7 @@ What the hub adds:
 
 | Folder | What's in it |
 |---|---|
-| `source/` | ESP-IDF firmware (all boards, the hub included) |
+| `source/` | ESP-IDF firmware (all boards, the hub included); builds with idf.py or PlatformIO |
 | `crow/` | Crow art pipeline: `crow/tools/crow_export.py` writes `source/main/crow_art.h` from art you're allowed to ship. No crow art is included; without it the hub draws the radar alone. |
 | `firmware-bins/` | Upstream-style node builds per chip |
 | `tools/` | Build runner and font generator |
@@ -32,6 +41,27 @@ What the hub adds:
 **Flashing the hub:** for updates, write only the app (`wardrive_bridge.bin` at `0x20000`). A full image at `0x0`
 erases the saved settings, and the board forgets it's a Freenove 4.0. To fix that, send `wdusb hello`,
 `board freenove_s3_disp40` and `reboot` over USB.
+
+**Building with PlatformIO:** `source/` is also a PlatformIO project (ESP-IDF framework, via the
+[pioarduino](https://github.com/pioarduino/platform-espressif32) platform, which ships ESP-IDF 6.1). Open `source/`
+in VS Code with the PlatformIO extension, or from a terminal:
+
+```sh
+cd source
+pio run -e esp32s3                     # Freenove S3 4.0 hub (and every S3 node)
+pio run -e esp32-grande                # ThingPulse Color Kit Grande hub
+pio run -e cyd28 -e cyd35              # CYD 2.8" and 3.5" hubs
+pio run -e esp32c3 -e esp32c5 -e esp32c6   # nodes
+pio run -e esp32s3 -t upload           # full image at 0x0: erases saved settings (see above)
+pio device monitor -e esp32s3
+```
+
+The app alone is `.pio/build/<env>/firmware.bin` (write it at `0x20000` to keep settings); `firmware.factory.bin` is
+the full image. On Windows, run `pio` from PowerShell or cmd, not Git Bash: ESP-IDF's tool installer refuses to run
+under MSYS. The idf.py build above still works unchanged.
+
+**Web flasher:** https://castdragon-hub.github.io/the-murder/ flashes any hub from Chrome or Edge: pick the board, then
+a full install or an update that keeps the settings.
 
 The original WardriveESP README follows.
 

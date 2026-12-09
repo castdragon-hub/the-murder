@@ -1,4 +1,4 @@
-// WardriveESP — what the color screens (240x320, 128x128) draw, one 16-row strip at a time. Plain C with no ESP-IDF
+// WardriveESP — what the color screens (320x480, 240x320, 128x128) draw, one 16-row strip at a time. Plain C with no ESP-IDF
 // calls, so the same code renders the panel and the bench preview (tools: lcd_preview.c).
 // SPDX-License-Identifier: MIT
 #pragma once
@@ -40,16 +40,23 @@ typedef struct {
     uint8_t roost_tap;                  // head: taps on the title bar so far toward roosting (0 = none, 5 roosts)
 } lcd_frame_t;
 
-/// The Murder screen: which tile (0-8 on the page) is under screen point (x, y), or -1.
-int lcd_node_slot(int x, int y);
-#define MURDER_PER_PAGE 9
-#define INFO_ROT_Y 360                  // the hub info page's SCREEN row (a tap there flips the screen)
+// The hub's screens come in two sizes: 320x480 (Freenove 4.0, ThingPulse Grande, CYD 3.5) and 240x320 (CYD 2.8).
+// Every hit test takes the panel's width (`w`) so a tap lands on what that size draws.
+#define LCD_HUB_SMALL(w) ((w) < 300)
+/// The Murder screen: which tile on the page is under screen point (x, y), or -1.
+int lcd_node_slot(int x, int y, int w);
+/// Crows to a page: 9 (3x3) on 320x480, 6 (2x3) on 240x320.
+int lcd_murder_per_page(int w);
+/// The hub info page's SCREEN row (a tap there flips the screen): its text baseline.
+int lcd_info_rot_y(int w);
+/// The hub's title bar: taps above this roost.
+int lcd_title_h(int w);
 /// Crow pages for n crows (at least 1).
-int lcd_murder_pages(int n);
+int lcd_murder_pages(int n, int w);
 /// The rename screen: the key under (x, y): a character, backspace = delete, CR = save, ESC = cancel, 0 = none.
-char lcd_rename_key(int x, int y);
+char lcd_rename_key(int x, int y, int w);
 /// A crow's detail screen: 'r' the RENAME button, 'b' anywhere else (back to the Murder).
-char lcd_detail_key(int x, int y);
+char lcd_detail_key(int x, int y, int w);
 
 /// Activity index of a channel, or -1.
 int lcd_act_index(uint8_t ch);

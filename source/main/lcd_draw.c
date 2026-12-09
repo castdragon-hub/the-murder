@@ -1747,7 +1747,7 @@ static void xl_info(const lcd_frame_t *f) {
         xl_row(y, "SESSION APS", b, C_WHITE); y += 32;
     }
     if (st->head) {   // the hub never captures: its row is the screen's orientation, tap it to flip
-        xl_row(INFO_ROT_Y, "SCREEN  (TAP TO FLIP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN); y += 32;
+        xl_row(lcd_info_rot_y(W), "SCREEN  (TAP TO FLIP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN); y += 32;
     } else {
         snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
         xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
@@ -1777,15 +1777,32 @@ static void xl_info(const lcd_frame_t *f) {
 #define MG_H   124
 #define MG_GAP 5
 
-int lcd_node_slot(int x, int y) {
-    int cx = x - MG_X0, cy = y - MG_Y0;
+// 240x320 (CYD 2.8): two across, three down, under a slim gold title bar.
+#define SG_X0  6
+#define SG_Y0  38
+#define SG_W   112
+#define SG_H   84
+#define SG_GAP 4
+
+int lcd_murder_per_page(int w) { return LCD_HUB_SMALL(w) ? 6 : 9; }
+int lcd_info_rot_y(int w) { return LCD_HUB_SMALL(w) ? 248 : 360; }
+int lcd_title_h(int w) { return LCD_HUB_SMALL(w) ? 34 : 56; }
+
+int lcd_node_slot(int x, int y, int w) {
+    bool sm = LCD_HUB_SMALL(w);
+    int x0 = sm ? SG_X0 : MG_X0, y0 = sm ? SG_Y0 : MG_Y0, tw = sm ? SG_W : MG_W, th = sm ? SG_H : MG_H,
+        gap = sm ? SG_GAP : MG_GAP, cols = sm ? 2 : 3;
+    int cx = x - x0, cy = y - y0;
     if (cx < 0 || cy < 0) return -1;
-    int col = cx / (MG_W + MG_GAP), row = cy / (MG_H + MG_GAP);
-    if (col > 2 || row > 2 || cx % (MG_W + MG_GAP) >= MG_W || cy % (MG_H + MG_GAP) >= MG_H) return -1;
-    return row * 3 + col;
+    int col = cx / (tw + gap), row = cy / (th + gap);
+    if (col >= cols || row > 2 || cx % (tw + gap) >= tw || cy % (th + gap) >= th) return -1;
+    return row * cols + col;
 }
 
-int lcd_murder_pages(int n) { return n <= MURDER_PER_PAGE ? 1 : (n + MURDER_PER_PAGE - 1) / MURDER_PER_PAGE; }
+int lcd_murder_pages(int n, int w) {
+    int pp = lcd_murder_per_page(w);
+    return n <= pp ? 1 : (n + pp - 1) / pp;
+}
 
 #define CROW_DROP_S 60   // a crow quiet this long shows DROPPED (dimmed)
 static bool node_stale(const lcd_node_t *n) { return n->age_s > CROW_DROP_S; }
@@ -1891,8 +1908,8 @@ static void xl_nodes(const lcd_frame_t *f) {
         text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS THE MURDER AS IT IS HEARD", 0)) / 2, cy + 92,
              "EVERY CROW JOINS THE MURDER AS IT IS HEARD", C_FAINT);
     } else {
-        int first = f->page * MURDER_PER_PAGE;
-        for (int i = 0; i < MURDER_PER_PAGE && first + i < f->st.n_nodes; i++)
+        int first = f->page * 9;
+        for (int i = 0; i < 9 && first + i < f->st.n_nodes; i++)
             crow_tile(MG_X0 + (i % 3) * (MG_W + MG_GAP), MG_Y0 + (i / 3) * (MG_H + MG_GAP), MG_W, MG_H,
                       &f->st.nodes[first + i]);
         if (f->touch)
@@ -1905,7 +1922,11 @@ static void xl_nodes(const lcd_frame_t *f) {
 // ── A crow, full screen: what it's doing, its count, signal, mode, bands, temperature, battery. BACK or RENAME. ──
 #define DT_BTN_Y 422
 #define DT_BTN_H 48
-char lcd_detail_key(int x, int y) {
+// 240x320: BACK and RENAME along the bottom.
+#define SD_BTN_Y 282
+#define SD_BTN_H 34
+char lcd_detail_key(int x, int y, int w) {
+    if (LCD_HUB_SMALL(w)) return y >= SD_BTN_Y && y < SD_BTN_Y + SD_BTN_H && x >= w / 2 ? 'r' : 'b';
     return y >= DT_BTN_Y && y < DT_BTN_Y + DT_BTN_H && x >= 164 ? 'r' : 'b';
 }
 
@@ -1987,25 +2008,43 @@ static void xl_detail(const lcd_frame_t *f) {
 #define BTN_H  50
 static const char *const KB_ROWS[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM_" };   // + DEL on row 4
 
-// Key i of row r: its box. The last row's DEL is two keys wide.
-static void kb_key(int r, int i, int *x, int *y, int *w) {
-    *x = KB_X0 + i * (KB_KW + KB_KG);
-    *y = KB_Y0 + r * (KB_KH + KB_GAP);
-    *w = KB_KW;
-    if (r == 3 && i == 8) *w = 2 * KB_KW + KB_KG;
+// The same keyboard on 240x320 (CYD 2.8): smaller keys, Cancel / Save along the bottom.
+#define SK_Y0  136
+#define SK_KH  30
+#define SK_GAP 4
+#define SK_KW  20
+#define SK_KG  3
+#define SK_X0  ((240 - (10 * SK_KW + 9 * SK_KG)) / 2)
+#define SBTN_Y 280
+#define SBTN_H 34
+
+typedef struct { int x0, y0, kw, kh, kg, gap, btn_y, btn_h, btn_w, btn_x2; } kb_geo_t;
+static kb_geo_t kb_geo(int w) {
+    if (LCD_HUB_SMALL(w)) return (kb_geo_t){ SK_X0, SK_Y0, SK_KW, SK_KH, SK_KG, SK_GAP, SBTN_Y, SBTN_H, 110, 124 };
+    return (kb_geo_t){ KB_X0, KB_Y0, KB_KW, KB_KH, KB_KG, KB_GAP, BTN_Y, BTN_H, 148, 164 };
 }
 
-char lcd_rename_key(int x, int y) {
-    if (y >= BTN_Y && y < BTN_Y + BTN_H) {
-        if (x >= 8 && x < 156) return 0x1B;
-        if (x >= 164 && x < 312) return '\r';
+// Key i of row r: its box. The last row's DEL is two keys wide.
+static void kb_key(const kb_geo_t *g, int r, int i, int *x, int *y, int *w) {
+    *x = g->x0 + i * (g->kw + g->kg);
+    *y = g->y0 + r * (g->kh + g->gap);
+    *w = g->kw;
+    if (r == 3 && i == 8) *w = 2 * g->kw + g->kg;
+}
+
+char lcd_rename_key(int x, int y, int w) {
+    kb_geo_t g = kb_geo(w);
+    const int bx1 = LCD_HUB_SMALL(w) ? 6 : 8;
+    if (y >= g.btn_y && y < g.btn_y + g.btn_h) {
+        if (x >= bx1 && x < bx1 + g.btn_w) return 0x1B;
+        if (x >= g.btn_x2 && x < g.btn_x2 + g.btn_w) return '\r';
         return 0;
     }
     for (int r = 0; r < 4; r++)
         for (int i = 0; i < (r == 3 ? 9 : 10); i++) {
             int kx, ky, kw;
-            kb_key(r, i, &kx, &ky, &kw);
-            if (x >= kx - KB_KG / 2 && x < kx + kw + KB_KG / 2 && y >= ky - KB_GAP / 2 && y < ky + KB_KH + KB_GAP / 2)
+            kb_key(&g, r, i, &kx, &ky, &kw);
+            if (x >= kx - g.kg / 2 && x < kx + kw + g.kg / 2 + 1 && y >= ky - g.gap / 2 && y < ky + g.kh + g.gap / 2)
                 return r == 3 && i == 8 ? '\b' : KB_ROWS[r][i];
         }
     return 0;
@@ -2041,10 +2080,11 @@ static void xl_rename(const lcd_frame_t *f) {
             c, SOLID, 16);
 
     // The keyboard
+    const kb_geo_t g = kb_geo(W);
     for (int r = 0; r < 4; r++)
         for (int i = 0; i < (r == 3 ? 9 : 10); i++) {
             int kx, ky, kw;
-            kb_key(r, i, &kx, &ky, &kw);
+            kb_key(&g, r, i, &kx, &ky, &kw);
             rrect(kx, ky, kw, KB_KH, 6, RGB(22, 40, 78), 16);
             rrect_line(kx, ky, kw, KB_KH, 6, 1, mix(c, C_CROWBOX, 8, 16), 16);
             char s[4] = { KB_ROWS[r][i], 0 };
@@ -2120,6 +2160,244 @@ static void xl_coverage(const lcd_frame_t *f) {
     xl_dots(f, 471);
 }
 
+// ── The hub on 240x320 (CYD 2.8): the same pages as the 320x480 hubs, laid out for the smaller screen ──
+// A slim banner in the crow's color: its name (or the screen's title) after a terminal prompt.
+static void sm_banner(const lcd_frame_t *f, uint16_t c, const char *title) {
+    background();
+    rrect(4, 4, W - 8, 28, 8, c, 2);
+    rrect_line(4, 4, W - 8, 28, 8, 1, c, 10);
+    int pulse = (int)((f->now / 90) % 16);
+    if (pulse > 8) pulse = 16 - pulse;
+    circle(16, 18, 4, 0, c, 6 + pulse / 2);
+    char t[24];
+    snprintf(t, sizeof(t), "> %s", title);
+    while (t[0] && text_w(&font_title, t, 1) > W - 60) t[strlen(t) - 1] = 0;
+    text_ex(&font_title, 28, 25, t, 1, c, c, SOLID, 16);
+    if ((f->now / 530) & 1) fill(28 + text_w(&font_title, t, 1) + 3, 11, 7, 15, c);   // the terminal's cursor
+}
+
+// One crow: name; count and what it counts; band; temperature and signal. Dropped crows dim, as on the big hubs.
+static void sm_tile(int x, int y, int w, int h, const lcd_node_t *n) {
+    bool off = node_stale(n);
+    uint16_t tc = dimc(crow_color(n->type), off);
+    rrect(x, y, w, h, 7, C_CROWBOX, 16);
+    rrect_line(x, y, w, h, 7, 1, dimc(RGB(46, 74, 128), off), 16);
+    rrect(x + 4, y + 7, 4, h - 14, 2, tc, 16);   // the type's accent bar
+    const int lx = x + 13, rw = w - 19;
+
+    char b[16];
+    upper(b, sizeof(b), n->name);
+    while (b[0] && text_w(&font_title, b, 0) > rw) b[strlen(b) - 1] = 0;
+    text(&font_title, lx, y + 19, b, dimc(C_WHITE, off));
+
+    char a[12];
+    const char *ua = count_short(a, sizeof(a), n->count);
+    static const lcd_font_t *const FS[] = { &font_num, &font_med, &font_mid };
+    int k = 0;
+    while (k < 2 && count_w(FS[k], a, ua) > rw) k++;
+    if (off) text(FS[k], lx, y + 50, a, dimc(C_WHITE, true));
+    else ap_count(FS[k], lx, y + 50, a, ua);
+
+    text(&font_small, lx, y + 64, off ? "DROPPED" : crow_unit(n), off ? C_RED : tc);
+    text_r(&font_small, x + w - 6, y + 64, crow_band(n), tc);
+    if (n->temp != -128) snprintf(b, sizeof(b), "%dF", (int)n->temp * 9 / 5 + 32);
+    else snprintf(b, sizeof(b), "--F");
+    text(&font_small, lx, y + 78, b, dimc(n->temp != -128 && n->temp > 60 ? C_RED : C_WHITE, off));
+    snprintf(b, sizeof(b), "%d", (int)n->rssi);
+    uint16_t rc = n->rssi > -65 ? C_GREEN : n->rssi > -80 ? C_AMBER : C_RED;
+    text_r(&font_small, x + w - 6, y + 78, b, dimc(rc, off));
+}
+
+static void sm_nodes(const lcd_frame_t *f) {
+    background();
+    // The gold "Murder Status" title bar (five taps on it roost the hub)
+    rrect(4, 4, W - 8, 28, 8, C_GOLD, 3);
+    rrect_line(4, 4, W - 8, 28, 8, 1, C_GOLD, 12);
+    int tw = text_w(&font_title, "MURDER STATUS", 2);
+    text_ex(&font_title, (W - tw) / 2, 25, "MURDER STATUS", 2, C_GOLD, C_GOLD, SOLID, 16);
+    if (!f->st.n_nodes) {
+        text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, 160, "LISTENING FOR CROWS", C_DIM);
+        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS THE MURDER", 0)) / 2, 182,
+             "EVERY CROW JOINS THE MURDER", C_FAINT);
+        text(&font_small, (W - text_w(&font_small, "AS IT IS HEARD", 0)) / 2, 198, "AS IT IS HEARD", C_FAINT);
+    } else {
+        int first = f->page * 6;
+        for (int i = 0; i < 6 && first + i < f->st.n_nodes; i++)
+            sm_tile(SG_X0 + (i % 2) * (SG_W + SG_GAP), SG_Y0 + (i / 2) * (SG_H + SG_GAP), SG_W, SG_H,
+                    &f->st.nodes[first + i]);
+    }
+    xl_dots(f, 312);
+}
+
+static void sm_dt_tile(int x, int y, int w, const char *label, const char *value, uint16_t accent) {
+    rrect(x, y, w, 40, 7, C_CROWBOX, 16);
+    rrect_line(x, y, w, 40, 7, 1, RGB(46, 74, 128), 16);
+    rrect(x + 4, y + 7, 3, 26, 1, accent, 16);
+    text(&font_small, x + 12, y + 15, label, C_DIM);
+    const lcd_font_t *vf = text_w(&font_mid, value, 0) <= w - 16 ? &font_mid : &font_small;
+    text(vf, x + 12, y + 36, value, C_WHITE);
+}
+
+static void sm_detail(const lcd_frame_t *f) {
+    const lcd_node_t *n = &f->edit;
+    bool off = node_stale(n);
+    uint16_t c = crow_color(n->type);
+    char b[32], nm[16];
+    upper(nm, sizeof(nm), n->name);
+    sm_banner(f, c, nm);
+
+    const char *what = off ? "DROPPED" : n->flags & LCD_NODE_UPDATING ? "UPDATING" : n->flags & LCD_NODE_USB ? "USB" :
+                       n->flags & LCD_NODE_LINKED ? "PHONE LINKED" : n->flags & LCD_NODE_SCANNING ? "SCANNING" : "IDLE";
+    uint16_t wc = off ? C_RED : n->flags & LCD_NODE_SCANNING ? C_GREEN : C_AMBER;
+    rrect(6, 38, W - 12, 26, 8, wc, 2);
+    rrect_line(6, 38, W - 12, 26, 8, 1, wc, 10);
+    text_ex(&font_title, 14, 57, what, 1, wc, wc, SOLID, 16);
+    if (n->age_s >= 60) snprintf(b, sizeof(b), "%um ago", (unsigned)(n->age_s / 60));
+    else snprintf(b, sizeof(b), "%us ago", (unsigned)n->age_s);
+    text_r(&font_small, W - 14, 56, b, C_DIM);
+
+    char a[12];
+    const char *ua = count_short(a, sizeof(a), n->count);
+    text(&font_small, 12, 82, crow_unit(n), c);
+    const lcd_font_t *bf = count_w(&font_big, a, ua) <= W - 24 ? &font_big : &font_num;
+    int bx = (W - count_w(bf, a, ua)) / 2;
+    if (off) text(bf, bx, 124, a, C_DIM); else ap_count(bf, bx, 124, a, ua);
+
+    snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
+    text(&font_small, 8, 142, b, C_DIM);
+    text_r(&font_small, W - 8, 142, n->type == CROW_DUAL ? "DUAL-BAND" : crow_type_name(n->type), c);
+
+    int tw = (W - 16) / 2, x2 = 6 + tw + 4;
+    snprintf(b, sizeof(b), "%d DBM", (int)n->rssi);
+    sm_dt_tile(6, 150, tw, "SIGNAL", b, n->rssi > -65 ? C_GREEN : n->rssi > -80 ? C_AMBER : C_RED);
+    sm_dt_tile(x2, 150, tw, "BAND", crow_band(n), c);
+    if (n->temp != -128) snprintf(b, sizeof(b), "%dF", (int)n->temp * 9 / 5 + 32); else snprintf(b, sizeof(b), "--");
+    sm_dt_tile(6, 194, tw, "TEMP", b, n->temp != -128 && n->temp > 60 ? C_RED : C_EDGE);
+    if (n->batt != 0xFF) snprintf(b, sizeof(b), "%u%%", (unsigned)n->batt); else snprintf(b, sizeof(b), "--");
+    sm_dt_tile(x2, 194, tw, "BATTERY", b, n->batt == 0xFF ? C_EDGE : n->batt > 40 ? C_GREEN : n->batt > 15 ? C_AMBER : C_RED);
+    static const char *const MODES[] = { "WI-FI", "BLUETOOTH", "CAPTURE", "RADAR" };
+    sm_dt_tile(6, 238, tw, "MODE", n->flags & LCD_NODE_SCANNING ? MODES[n->mode & 3] : "IDLE", c);
+    sm_dt_tile(x2, 238, tw, "ID", n->id, C_EDGE);
+
+    rrect(6, SD_BTN_Y, 110, SD_BTN_H, 9, C_CROWBOX, 16);
+    rrect_line(6, SD_BTN_Y, 110, SD_BTN_H, 9, 1, C_DIM, 16);
+    text(&font_title, 6 + (110 - text_w(&font_title, "BACK", 0)) / 2, SD_BTN_Y + 24, "BACK", C_DIM);
+    rrect(124, SD_BTN_Y, 110, SD_BTN_H, 9, c, 3);
+    rrect_line(124, SD_BTN_Y, 110, SD_BTN_H, 9, 1, c, 16);
+    text(&font_title, 124 + (110 - text_w(&font_title, "RENAME", 0)) / 2, SD_BTN_Y + 24, "RENAME", c);
+}
+
+static void sm_rename(const lcd_frame_t *f) {
+    const lcd_node_t *n = &f->edit;
+    uint16_t c = crow_color(n->type);
+    sm_banner(f, c, "RENAME CROW");
+
+    int len = (int)strlen(f->edit_buf);
+    const int bw = 30, bg = 5, bx0 = (W - (CROW_NICK * bw + (CROW_NICK - 1) * bg)) / 2, by = 38;
+    bool blink = (f->now / 450) & 1;
+    for (int i = 0; i < CROW_NICK; i++) {
+        int x = bx0 + i * (bw + bg);
+        rrect(x, by, bw, 38, 7, C_CROWBOX, 16);
+        rrect_line(x, by, bw, 38, 7, i == len ? 2 : 1, i == len && blink ? c : mix(c, C_CROWBOX, 9, 16), 16);
+        if (i < len) {
+            char s[2] = { f->edit_buf[i], 0 };
+            text(&font_mid, x + (bw - text_w(&font_mid, s, 0)) / 2, by + 29, s, C_WHITE);
+        }
+    }
+    if (!len)
+        text(&font_small, (W - text_w(&font_small, "EMPTY = DEFAULT NAME", 0)) / 2, 92, "EMPTY = DEFAULT NAME", C_FAINT);
+
+    char m[24];
+    snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
+    text(&font_small, (W - text_w(&font_small, m, 1)) / 2, 110, m, C_WHITE);
+    text_ex(&font_small, (W - text_w(&font_small, crow_type_name(n->type), 1)) / 2, 126, crow_type_name(n->type), 1, c,
+            c, SOLID, 16);
+
+    const kb_geo_t g = kb_geo(W);
+    for (int r = 0; r < 4; r++)
+        for (int i = 0; i < (r == 3 ? 9 : 10); i++) {
+            int kx, ky, kw;
+            kb_key(&g, r, i, &kx, &ky, &kw);
+            rrect(kx, ky, kw, g.kh, 5, RGB(22, 40, 78), 16);
+            rrect_line(kx, ky, kw, g.kh, 5, 1, mix(c, C_CROWBOX, 8, 16), 16);
+            char s[4] = { KB_ROWS[r][i], 0 };
+            if (r == 3 && i == 8) strcpy(s, "DEL");
+            const lcd_font_t *kf = r == 3 && i == 8 ? &font_small : &font_title;
+            text(kf, kx + (kw - text_w(kf, s, 0)) / 2, ky + g.kh / 2 + kf->ascent / 2, s, C_WHITE);
+        }
+
+    rrect(6, SBTN_Y, 110, SBTN_H, 9, C_CROWBOX, 16);
+    rrect_line(6, SBTN_Y, 110, SBTN_H, 9, 2, C_DIM, 16);
+    text(&font_title, 6 + (110 - text_w(&font_title, "CANCEL", 0)) / 2, SBTN_Y + 24, "CANCEL", C_DIM);
+    rrect(124, SBTN_Y, 110, SBTN_H, 9, c, 5);
+    rrect_line(124, SBTN_Y, 110, SBTN_H, 9, 2, c, 16);
+    text(&font_title, 124 + (110 - text_w(&font_title, "SAVE", 0)) / 2, SBTN_Y + 24, "SAVE", c);
+}
+
+static void sm_coverage(const lcd_frame_t *f) {
+    static const char *const CH[LCD_COVER_N] = {
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+        "36", "40", "44", "48", "52", "56", "60", "64", "100", "104", "108", "112", "116", "120", "124", "128",
+        "132", "136", "140", "144", "149", "153", "157", "161", "165", "169", "173", "177",
+    };
+    background();
+    header(f);
+    int c24 = 0, c5 = 0;
+    for (int i = 0; i < 14; i++) c24 += f->st.cover[i] != 0;
+    for (int i = 14; i < LCD_COVER_N; i++) c5 += f->st.cover[i] != 0;
+    int missed = LCD_COVER_N - c24 - c5;
+    char r[16];
+    if (missed) snprintf(r, sizeof(r), "%d MISSED", missed);
+    else snprintf(r, sizeof(r), "ALL ON");
+    reg_title("COVERAGE", r, missed ? C_RED : C_GREEN);
+
+    char s[24];
+    rrect(6, 70, W - 12, 84, 8, C_PANEL, 16);
+    rrect_line(6, 70, W - 12, 84, 8, 1, C_EDGE, 16);
+    snprintf(s, sizeof(s), "2.4 GHz  %d/14", c24);
+    text_ex(&font_small, 12, 84, s, 1, C_DIM, C_DIM, SOLID, 16);
+    for (int i = 0; i < 14; i++)
+        xl_cover_cell(10 + (i % 7) * 32, 92 + (i / 7) * 28, 30, 25, CH[i], f->st.cover[i], i == f->cur);
+
+    rrect(6, 160, W - 12, 140, 8, C_PANEL, 16);
+    rrect_line(6, 160, W - 12, 140, 8, 1, C_EDGE, 16);
+    snprintf(s, sizeof(s), "5 GHz  %d/28", c5);
+    text_ex(&font_small, 12, 174, s, 1, C_DIM, C_DIM, SOLID, 16);
+    for (int i = 0; i < 28; i++)
+        xl_cover_cell(10 + (i % 7) * 32, 182 + (i / 7) * 28, 30, 25, CH[14 + i], f->st.cover[14 + i], 14 + i == f->cur);
+    xl_dots(f, 312);
+}
+
+static void sm_info(const lcd_frame_t *f) {
+    background();
+    header(f);
+    reg_title("BOARD", NULL, 0);
+    const lcd_status_t *st = &f->st;
+    char b[40];
+    text(text_w(&font_mid, f->board, 0) <= W - 20 ? &font_mid : &font_small, 10, 88, f->board, C_WHITE);
+    int y = 108;
+    reg_row(y, "FIRMWARE", f->version, C_CYAN); y += 22;
+    uint32_t up = (f->now - f->t0) / 1000;
+    snprintf(b, sizeof(b), "%luh %02lum", (unsigned long)(up / 3600), (unsigned long)((up / 60) % 60));
+    reg_row(y, "UPTIME", b, C_WHITE); y += 22;
+    snprintf(b, sizeof(b), "%u", (unsigned)st->n_nodes);
+    reg_row(y, "CROWS HEARD", b, C_GOLD); y += 22;
+    if (st->dash_ssid[0]) {
+        reg_row(y, "DASH WI-FI", st->dash_ssid, C_WHITE); y += 22;
+        reg_row(y, "DASH PASS", st->dash_pass, C_GOLD); y += 22;
+    }
+    reg_row(lcd_info_rot_y(W), "SCREEN (TAP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN);
+    if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+    else snprintf(b, sizeof(b), "USB POWER");
+    reg_row(lcd_info_rot_y(W) + 22, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+    if (f->touch) {
+        char t[32];
+        snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
+        for (char *p = t; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+        text_ex(&font_small, (W - text_w(&font_small, t, 1)) / 2, 296, t, 1, C_CYAN, C_MAG, HORIZ, 16);
+    }
+    xl_dots(f, 312);
+}
 
 #if HAVE_HUB
 // ── The crow Scope: a radar sweep centered on the crow; as the beam crosses the outline of his back it lights up and
@@ -2195,23 +2473,26 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
     uint16_t ac = C_CYAN;
     int a4 = (int)((uint64_t)(t % period) * 4096 / period);
 #if HAVE_CROW
-    const int side0 = CROW_X + CROW_W * 30 / 100;
+    const bool art = W == 320 && H == 480;   // the art is drawn for 320x480; a 240x320 hub gets the radar alone
+    const int side0 = art ? CROW_X + CROW_W * 30 / 100 : W;
 #else
+    const bool art = false;
     const int side0 = W;
 #endif
+    const int scx = art ? CROW_SCX : W / 2, scy = art ? CROW_SCY : H / 2;
     for (int y = s_y0; y < s_y0 + SH && y < H; y++) {
         uint16_t *row = &s_px[(y - s_y0) * W];
-        int dy = y - CROW_SCY;
+        int dy = y - scy;
 #if HAVE_CROW
         int cy = y - CROW_Y;
 #endif
         for (int x = 0; x < W; x++) {
             uint16_t p = sw(row[x]);
-            int dx = x - CROW_SCX, d2 = dx * dx + dy * dy;
+            int dx = x - scx, d2 = dx * dx + dy * dy;
 #if HAVE_CROW
             int cx = x - CROW_X;
-            int al = (cx >= 0 && cx < CROW_W && cy >= 0 && cy < CROW_H) ? crow_alpha[cy * CROW_W + cx] : 0;
-            int dist = crow_dist[y * W + x];
+            int al = (art && cx >= 0 && cx < CROW_W && cy >= 0 && cy < CROW_H) ? crow_alpha[cy * CROW_W + cx] : 0;
+            int dist = art ? crow_dist[y * W + x] : 255;
 #else
             const int al = 0, dist = 255;   // no crow: no body, no outline, no echo
 #endif
@@ -2229,7 +2510,7 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
                 if (al < 110) {
                     i += lerp_tab(s_trail, d4) * 46 >> 8;   // its afterglow
                     int side = (x - side0) * 256 / 60;
-                    if (HAVE_CROW && side > 0) {                      // the bounce: an echo ring leaving his back
+                    if (art && side > 0) {                      // the bounce: an echo ring leaving his back
                         if (side > 256) side = 256;
                         int center = 6 + 30 * (delta > 49 ? 49 : delta) / 49, e = dist - center;
                         if (e < 0) e = -e;
@@ -2258,11 +2539,12 @@ static void xl_splash(const lcd_frame_t *f) {
     if (f->st.head) {   // the hub: the crow Scope (or a plain radar), then the name under it
         crow_scene(f->now - f->t0, 3000, 256);
         const lcd_font_t *lf = &font_term;   // font_logo has capitals A-W only
-        int hw = text_w(lf, "THE MURDER", 4);
-        glow(lf, (W - hw) / 2, 426, "THE MURDER", C_TEAL, 2);
-        text_ex(lf, (W - hw) / 2, 426, "THE MURDER", 4, C_GOLD, C_GOLD, SOLID, 16);
-        text(&font_small, (W - text_w(&font_small, f->board, 0)) / 2, 450, f->board, C_DIM);
-        text(&font_small, (W - text_w(&font_small, f->version, 0)) / 2, 470, f->version, C_FAINT);
+        const int sp = W < 300 ? 1 : 4;
+        int hw = text_w(lf, "THE MURDER", sp);
+        glow(lf, (W - hw) / 2, H - 54, "THE MURDER", C_TEAL, 2);
+        text_ex(lf, (W - hw) / 2, H - 54, "THE MURDER", sp, C_GOLD, C_GOLD, SOLID, 16);
+        text(&font_small, (W - text_w(&font_small, f->board, 0)) / 2, H - 30, f->board, C_DIM);
+        text(&font_small, (W - text_w(&font_small, f->version, 0)) / 2, H - 10, f->version, C_FAINT);
         return;
     }
 #endif
@@ -2287,7 +2569,7 @@ static void xl_splash(const lcd_frame_t *f) {
 
 // Five taps on the title bar roost the hub: each tap counts down, over whatever page shows.
 static void roost_countdown(const lcd_frame_t *f) {
-    const int x = 50, y = 150, w = W - 100, h = 170;
+    const int x = W < 300 ? 20 : 50, y = W < 300 ? 75 : 150, w = W - 2 * x, h = 170;
     rrect(x, y, w, h, 18, RGB(6, 10, 20), 15);
     rrect_line(x, y, w, h, 18, 2, C_GOLD, 16);
     text_ex(&font_head, x + (w - text_w(&font_head, "ROOST IN", 2)) / 2, y + 40, "ROOST IN", 2, C_GOLD, C_GOLD, SOLID, 16);
@@ -2317,7 +2599,8 @@ static int nest_rand(int n) { s_nest_rng = s_nest_rng * 1103515245u + 12345u; re
 static void xl_roost(const lcd_frame_t *f) {
     background();
     static const uint16_t TW[5] = { RGB(92, 60, 30), RGB(122, 82, 42), RGB(150, 106, 58), RGB(70, 46, 24), RGB(182, 140, 84) };
-    const int cx = W / 2, rim = 232, RX = 120, RY = 52;
+    const bool sm = W < 300;
+    const int cx = W / 2, rim = sm ? 130 : 232, RX = sm ? 92 : 120, RY = sm ? 38 : 52;
     s_nest_rng = 0xC0FFEE;   // the same twigs in every strip and every frame
 
     // the back rim, behind the battery
@@ -2329,7 +2612,7 @@ static void xl_roost(const lcd_frame_t *f) {
     }
 
     // the battery, sunk into the nest, filling up
-    const int bx = 108, by = 170, bw = 96, bh = 66;
+    const int bw = 96, bh = 66, bx = (W - bw - 8) / 2, by = rim - 62;
     rrect(bx, by, bw, bh, 10, RGB(20, 28, 36), 16);
     rrect_line(bx, by, bw, bh, 10, 4, RGB(210, 220, 228), 16);
     rrect(bx + bw, by + 20, 10, 26, 3, RGB(210, 220, 228), 16);
@@ -2373,13 +2656,14 @@ static void xl_roost(const lcd_frame_t *f) {
         seg(x0, y0, x0 + side * (24 + nest_rand(18)), y0 - 6 - nest_rand(14), 1, TW[nest_rand(5)], 16);
     }
 
+    const int ty = sm ? H - 66 : 340;
     int tw = text_w(&font_head, "ROOSTING", 4);
-    glow(&font_head, (W - tw) / 2, 340, "ROOSTING", C_TEAL, 2);
-    text_ex(&font_head, (W - tw) / 2, 340, "ROOSTING", 4, C_CYAN, C_MAG, HORIZ, 16);
-    tw = text_w(&font_title, "BATTERY CHARGING", 2);
-    text_ex(&font_title, (W - tw) / 2, 372, "BATTERY CHARGING", 2, C_GREEN, C_GREEN, SOLID, 16);
+    glow(&font_head, (W - tw) / 2, ty, "ROOSTING", C_TEAL, 2);
+    text_ex(&font_head, (W - tw) / 2, ty, "ROOSTING", 4, C_CYAN, C_MAG, HORIZ, 16);
+    tw = text_w(&font_title, "BATTERY CHARGING", sm ? 0 : 2);
+    text_ex(&font_title, (W - tw) / 2, ty + (sm ? 26 : 32), "BATTERY CHARGING", sm ? 0 : 2, C_GREEN, C_GREEN, SOLID, 16);
     tw = text_w(&font_small, "PRESS BOOT TO WAKE", 1);
-    text_ex(&font_small, (W - tw) / 2, 400, "PRESS BOOT TO WAKE", 1, C_DIM, C_DIM, SOLID, 16);
+    text_ex(&font_small, (W - tw) / 2, ty + (sm ? 48 : 60), "PRESS BOOT TO WAKE", 1, C_DIM, C_DIM, SOLID, 16);
 }
 #else
 static void xl_roost(const lcd_frame_t *f) { (void)f; background(); }
@@ -2392,15 +2676,24 @@ void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     s_w = f->w;
     s_h = f->h;
     bool mini = s_h < 200, slim = !mini && s_w < 200, xl = s_w >= 300;
-    if (f->roost && xl) xl_roost(f);
+    bool hub_sm = f->st.head && !mini && !slim && !xl;   // a 240x320 hub (CYD 2.8)
+    if (f->roost && (xl || hub_sm)) xl_roost(f);
     else if (f->st.ota) mini ? mini_update(f) : slim ? slim_update(f) : update_scene(f);
     else if (f->alerting && is_toy(f->alert)) toy_alert(f);
     else if (f->alerting) mini ? mini_alert(f) : alert(f);
     else if (f->st.sd_sent && !slim && !xl) mini ? mini_sd_sent(f) : sd_sent_scene(f);   // the Waveshares keep no runs
     else if (f->st.sd_send && !slim && !xl) mini ? mini_sd_send(f) : sd_send_scene(f);
-    else if (f->now - f->t0 < (f->st.head ? 5000u : 2200u)) mini ? mini_splash(f) : slim ? slim_splash(f) : xl ? xl_splash(f) : splash(f);
+    else if (f->now - f->t0 < (f->st.head ? 5000u : 2200u)) mini ? mini_splash(f) : slim ? slim_splash(f) : xl || hub_sm ? xl_splash(f) : splash(f);
+    else if (hub_sm) {   // the 240x320 hub: the same pages, its own layout
+        int cp = lcd_murder_pages(f->st.n_nodes, W);
+        if (f->zoom >= 0) f->renaming ? sm_rename(f) : sm_detail(f);
+        else if (f->page < cp) sm_nodes(f);
+        else if (f->page == cp) sm_coverage(f);
+        else sm_info(f);
+        if (f->roost_tap && f->zoom < 0) roost_countdown(f);
+    }
     else if (xl && f->st.head) {   // the hub: the crow pages, then coverage, then the board
-        int cp = lcd_murder_pages(f->st.n_nodes);
+        int cp = lcd_murder_pages(f->st.n_nodes, W);
         if (f->zoom >= 0) f->renaming ? xl_rename(f) : xl_detail(f);
         else if (f->page < cp) xl_nodes(f);
         else if (f->page == cp) xl_coverage(f);

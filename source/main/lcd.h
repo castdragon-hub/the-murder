@@ -112,6 +112,9 @@ bool lcd_probe_freenove40(bool stored);
 /// ThingPulse Color Kit Grande (ESP32): its FT6236 on I2C 23/22 (or the ILI9488 answering its ID read), or `stored`
 /// (`board thingpulse_grande`). Opens the 320x480 panel at 18-bit color and starts the touch task.
 bool lcd_probe_grande(bool stored);
+/// CYD (ESP32 "Cheap Yellow Display"): `big` = the 3.5" ST7796 (320x480), else the 2.8" ILI9341 (240x320). Chosen by
+/// the build, not probed. Opens the panel and starts its touch (XPT2046, or the 3.5 C's GT911).
+bool lcd_probe_cyd(bool big);
 /// The S3 3.5's battery through its AXP2101: false when no battery is connected (or on any other board).
 bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
@@ -132,6 +135,11 @@ void lcd_set_touch_handler(lcd_touch_fn fn);
 /// The hub screens turned 180 degrees (a hub mounted the other way up), touch with them. Applies at once.
 void lcd_set_rotate(bool flipped);
 bool lcd_rotated(void);
+/// Panel colors inverted (some CYD batches need it); saved by the firmware as `lcdinv`.
+void lcd_set_invert(bool on);
+bool lcd_inverted(void);
+/// Resistive touch with X and Y swapped (some CYD batches): `lcd flip ... swap`.
+void lcd_set_touch_swap(bool on);
 /// What the last board probe read (pins, panel ID), "" when none ran: for `board`.
 const char *lcd_probe_note(void);
 /// Splash, then the live dashboard on a low-priority task.

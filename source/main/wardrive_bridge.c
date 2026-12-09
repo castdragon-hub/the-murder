@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include "esp_idf_version.h"
+// IDF 6.1 renamed the 20 MHz bandwidth (PlatformIO builds use 6.1; idf.py builds use 6.0.1)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+#define WIFI_BW_HT20 WIFI_BW20
+#endif
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
@@ -2632,7 +2637,7 @@ typedef enum { BOARD_NONE = 0, BOARD_CRUMB, BOARD_GHOSTBOARD, BOARD_POLTERGEIST,
                BOARD_BISCUIT_PRO, BOARD_BISCUIT_ULTRA, BOARD_BISCUIT_DUAL, BOARD_KOKO_V8,
                BOARD_MINI_V3, BOARD_AWOK_DUAL_C5, BOARD_WS_C6_LCD147,
                BOARD_WS_C5_LCD147, BOARD_WS_S3_TOUCH35, BOARD_LILYGO_TDISPLAY_C5,
-               BOARD_FREENOVE_S3_40, BOARD_TP_GRANDE } board_t;
+               BOARD_FREENOVE_S3_40, BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35 } board_t;
 typedef struct { const char *id, *name; int led_gpio, pixels; } board_def_t;
 static const board_def_t BOARDS[] = {
     [BOARD_NONE]          = { NULL, "generic", -1, 0 },
@@ -2666,10 +2671,16 @@ static const board_def_t BOARDS[] = {
     // ThingPulse Color Kit Grande (ESP32-WROVER): told apart by its FT6236 on I2C 23/22 (lcd_probe_grande). A second
     // hub: 320x480 ILI9488 touch screen, no LED, no battery.
     [BOARD_TP_GRANDE]     = { "thingpulse_grande", "ThingPulse Color Kit Grande", -1, 0 },
+    // "Cheap Yellow Display" hubs (ESP32): picked by their own build (env cyd28 / cyd35), or `board cyd28|cyd35` on
+    // the ESP32 image. A CYD has no chip that tells it apart, so it is never guessed. Its RGB LED isn't a WS2812.
+    [BOARD_CYD28]         = { "cyd28", "CYD 2.8 ESP32-2432S028", -1, 0 },
+    [BOARD_CYD35]         = { "cyd35", "CYD 3.5 ESP32-3248S035", -1, 0 },
 };
 static board_t s_board = BOARD_NONE;
 /// The Freenove 4.0 is the fleet's head screen: it only listens for node adverts and never wardrives itself.
-static bool board_is_hub(void) { return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE; }
+static bool board_is_hub(void) {
+    return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35;
+}
 static bool board_scans(void) { return !board_is_hub(); }
 static bool board_is_awok(void) { return s_board == BOARD_AWOK_DUAL_C5; }
 static bool board_gps14(void) {   // GPS on GPIO 14 (GhostESP / Marauder configs: GPS_UART_RX_PIN 14)
@@ -2954,8 +2965,9 @@ __attribute__((unused)) static void screen_prefs_load(void) {
     uint8_t v;
     if (nvs_open("iosesp", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_u8(h, "lcdtheme", &v) == ESP_OK) lcd_set_theme(v);
-    if (nvs_get_u8(h, "tpflip", &v) == ESP_OK) lcd_set_touch_flip(v & 1, v & 2);
+    if (nvs_get_u8(h, "tpflip", &v) == ESP_OK) { lcd_set_touch_flip(v & 1, v & 2); lcd_set_touch_swap(v & 4); }
     if (nvs_get_u8(h, "scrrot", &v) == ESP_OK) lcd_set_rotate(v != 0);
+    if (nvs_get_u8(h, "lcdinv", &v) == ESP_OK) lcd_set_invert(v != 0);
     nvs_close(h);
 }
 
@@ -3070,6 +3082,9 @@ static void led_storm(void) {}
 static void cmd_led(const char *arg) { (void)arg; send_line("no LED ring on this board"); }
 static void head_alarm(const char *label) { lcd_alert(label, 8000, false, 0xFF3B30, false); }
 static void cmd_roost(void) { send_line("roost: only the head board roosts"); }
+// No color screen on these chips (ESP32-C3): the console's theme and rotate commands have nothing to change.
+static void theme_apply(int t, bool save) { (void)t; (void)save; }
+static void screen_rotate(bool flipped) { (void)flipped; }
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -3314,6 +3329,10 @@ static bool board_pin_busy(int gpio) {
         static const int8_t TPG[] = { 2, 4, 5, 15, 18, 19, 22, 23, 32 };
         for (size_t i = 0; i < sizeof(TPG); i++) if (TPG[i] == gpio) return true;
     }
+    if (s_board == BOARD_CYD28 || s_board == BOARD_CYD35) {   // screen bus, backlight, touch (and the 3.5 C's GT911)
+        static const int8_t CYD[] = { 2, 12, 13, 14, 15, 21, 25, 27, 32, 33, 36, 39 };
+        for (size_t i = 0; i < sizeof(CYD); i++) if (CYD[i] == gpio) return true;
+    }
     return gpio < 0;
 }
 
@@ -3405,7 +3424,7 @@ static const board_t PICKABLE[] = {
 #elif CONFIG_IDF_TARGET_ESP32S3
     BOARD_WS_S3_TOUCH35, BOARD_FREENOVE_S3_40,
 #elif CONFIG_IDF_TARGET_ESP32
-    BOARD_TP_GRANDE,
+    BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35,
 #endif
     BOARD_NONE,
 };
@@ -3472,6 +3491,7 @@ static bool s_has_fnv40;  // the Freenove 4.0's FT6336 answered on I2C 16/15 and
 #endif
 #if CONFIG_IDF_TARGET_ESP32
 static bool s_has_tpg;    // the ThingPulse Grande's FT6236 answered on I2C 23/22 (or its ILI9488 its ID read)
+static int s_has_cyd;     // a CYD's panel was opened: 28 or 35 (0 = none)
 #endif
 
 static board_t board_detect(void) {
@@ -3481,6 +3501,7 @@ static board_t board_detect(void) {
 #endif
 #if CONFIG_IDF_TARGET_ESP32
     if (s_has_tpg) return BOARD_TP_GRANDE;
+    if (s_has_cyd) return s_has_cyd == 35 ? BOARD_CYD35 : BOARD_CYD28;
 #endif
 #if CONFIG_IDF_TARGET_ESP32C6
     if (s_is_ghost) return BOARD_GHOSTBOARD;
@@ -3645,7 +3666,8 @@ static void board_caps_set(const board_def_t *b) {
         // model= (read only when board= is missing). board_name= still names it.
         bool newer = b == &BOARDS[BOARD_WS_C6_LCD147] || b == &BOARDS[BOARD_WS_C5_LCD147] ||
                      b == &BOARDS[BOARD_WS_S3_TOUCH35] || b == &BOARDS[BOARD_LILYGO_TDISPLAY_C5] ||
-                     b == &BOARDS[BOARD_FREENOVE_S3_40] || b == &BOARDS[BOARD_TP_GRANDE];
+                     b == &BOARDS[BOARD_FREENOVE_S3_40] || b == &BOARDS[BOARD_TP_GRANDE] ||
+                     b == &BOARDS[BOARD_CYD28] || b == &BOARDS[BOARD_CYD35];
         int n = newer ? snprintf(caps, sizeof(caps), "board=generic model=%s board_name=", b->id)
                       : snprintf(caps, sizeof(caps), "board=%s board_name=", b->id);
         int start = n;
@@ -3692,6 +3714,8 @@ static void board_init(void) {
 #endif
 #if CONFIG_IDF_TARGET_ESP32
         if (picked == BOARD_TP_GRANDE) s_has_tpg = lcd_probe_grande(true);
+        else if (picked == BOARD_CYD28 || picked == BOARD_CYD35)
+            s_has_cyd = lcd_probe_cyd(picked == BOARD_CYD35) ? (picked == BOARD_CYD35 ? 35 : 28) : 0;
 #endif
     } else {
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -3727,7 +3751,11 @@ static void board_init(void) {
     if (!s_has_ws35) s_has_fnv40 = lcd_probe_freenove40(false);
 #endif
 #if CONFIG_IDF_TARGET_ESP32
+#if defined(MURDER_CYD)   // a CYD build (PlatformIO env cyd28 / cyd35): that board, no probing
+    s_has_cyd = lcd_probe_cyd(MURDER_CYD == 35) ? MURDER_CYD : 0;
+#else
     s_has_tpg = lcd_probe_grande(false);
+#endif
 #endif
     }
     s_board = picked != BOARD_NONE ? picked : board_detect();
@@ -3808,7 +3836,7 @@ static void board_init(void) {
     }
 #endif
 #if CONFIG_IDF_TARGET_ESP32
-    if (s_board == BOARD_TP_GRANDE) {   // the second hub: screen and FT6236 touch, no battery, no LED
+    if (s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35) {   // screen and touch, no battery, no LED
         screen_prefs_load();
         lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         lcd_set_touch_handler(on_touch);
@@ -3876,12 +3904,16 @@ static void cmd_theme(const char *arg) {
 
 static void cmd_lcd(const char *arg) {
     while (*arg == ' ') arg++;
-    if (!strncmp(arg, "flip", 4)) {   // `lcd flip none|x|y|xy`: mirror the touch axes so taps land on the right card
+    if (!strncmp(arg, "flip", 4)) {   // `lcd flip none|x|y|xy [swap]`: mirror (or swap) the touch axes so taps land right
         const char *a = arg + 4;
         while (*a == ' ') a++;
-        uint8_t v = (uint8_t)((strchr(a, 'x') ? 1 : 0) | (strchr(a, 'y') ? 2 : 0));
+        bool swap = strstr(a, "swap") != NULL;
+        char axes[8] = "";
+        snprintf(axes, sizeof(axes), "%.*s", swap ? (int)(strstr(a, "swap") - a) : 7, a);
+        uint8_t v = (uint8_t)((strchr(axes, 'x') ? 1 : 0) | (strchr(axes, 'y') ? 2 : 0) | (swap ? 4 : 0));
         if (*a) {
             lcd_set_touch_flip(v & 1, v & 2);
+            lcd_set_touch_swap(v & 4);
             nvs_handle_t h;
             if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "tpflip", v); nvs_commit(h); nvs_close(h); }
         } else {
@@ -3889,7 +3921,20 @@ static void cmd_lcd(const char *arg) {
             v = 0;
             if (nvs_open("iosesp", NVS_READONLY, &h) == ESP_OK) { (void)nvs_get_u8(h, "tpflip", &v); nvs_close(h); }
         }
-        send_line("lcd flip %s  (lcd flip none | x | y | xy)", v == 3 ? "xy" : v == 2 ? "y" : v == 1 ? "x" : "none");
+        send_line("lcd flip %s%s  (lcd flip none | x | y | xy, add swap to swap the axes)",
+                  (v & 3) == 3 ? "xy" : (v & 3) == 2 ? "y" : (v & 3) == 1 ? "x" : "none", v & 4 ? " swap" : "");
+        return;
+    }
+    if (!strncmp(arg, "invert", 6)) {   // `lcd invert on|off`: some CYD batches' panels show their colors inverted
+        const char *a = arg + 6;
+        while (*a == ' ') a++;
+        if (*a) {
+            bool on = !strcmp(a, "on") || !strcmp(a, "1");
+            lcd_set_invert(on);
+            nvs_handle_t h;
+            if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "lcdinv", on); nvs_commit(h); nvs_close(h); }
+        }
+        send_line("lcd invert %s  (lcd invert on | off)", lcd_inverted() ? "on" : "off");
         return;
     }
     if (!strncmp(arg, "rotate", 6)) {   // `lcd rotate 0|180`: the screen turned over (hub mounted the other way up)
@@ -5403,7 +5448,8 @@ static void ext_build(void) {
 #endif
     bool screen = s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5 ||
                   s_board == BOARD_POLTERGEIST || s_board == BOARD_WS_C6_LCD147 || s_board == BOARD_WS_C5_LCD147 ||
-                  s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE;
+                  s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE ||
+                  s_board == BOARD_CYD28 || s_board == BOARD_CYD35;
     uint8_t *b = s_ext + 2;
     memset(b, 0, 6);
     s_ext[0] = EXT_UUID16 & 0xFF; s_ext[1] = EXT_UUID16 >> 8;

@@ -14,3 +14,12 @@ releases/
 crow/previews/
 tools/preview-out/
 tools/pylib/
+# PlatformIO
+source/.pio/
+source/sdkconfig.esp32s3
+source/sdkconfig.esp32-grande
+source/sdkconfig.cyd28
+source/sdkconfig.cyd35
+source/sdkconfig.esp32c3
+source/sdkconfig.esp32c5
+source/sdkconfig.esp32c6
