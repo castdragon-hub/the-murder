@@ -24,6 +24,13 @@ What the hub adds:
   ISS tracker gold (reserved), unknown gray.
 - **Crow details and renaming:** tap a crow for its details; RENAME gives it a nickname of up to 6 characters, kept on
   the hub by the crow's MAC address (also `nodename <id> <name>` from the console).
+- **ISS overhead:** when the ISS tracker crow (a Raspberry Pi sending the `WD-ISS` beacon) says the station is passing,
+  the grid shows the ISS over a green radar with the downlink, the pass's max elevation and the packets heard. A tap
+  puts it away for that pass.
+- **Master log on microSD:** with a card in (FAT32; 512 MB is plenty), the hub writes `murder/log_<n>.txt`, one CSV
+  line per event: a crow joining, dropping or coming back, a snapshot of every live crow each 30 s (count, band,
+  signal, temperature, battery), renames and ISS pass states. Freenove 4.0 (SDMMC slot) and both CYDs (SPI slot); the
+  Grande has no slot. A card put in later is found within a minute; `hublog` over USB shows the file.
 - **Coverage page:** every 2.4 and 5 GHz channel, lit when some crow sweeps it.
 - **Fleet alarm:** a crow lost, stopped, low on battery or hot.
 - **Wi-Fi dashboard:** network `TheMurder`, `http://192.168.4.1`. Each hub makes its own random password on first boot;
@@ -34,9 +41,9 @@ What the hub adds:
 | Folder | What's in it |
 |---|---|
 | `source/` | ESP-IDF firmware (all boards, the hub included); builds with idf.py or PlatformIO |
-| `crow/` | Crow art pipeline: `crow/tools/crow_export.py` writes `source/main/crow_art.h` from art you're allowed to ship. No crow art is included; without it the hub draws the radar alone. |
+| `crow/` | Crow art pipeline: `crow/tools/crow_export.py` writes `source/main/crow_art.h` from the crow skull in `crow/reference/mascot/` (the project's own art, see NOTICE.md). Without `crow_art.h` the hub draws the radar alone. |
 | `firmware-bins/` | Upstream-style node builds per chip |
-| `tools/` | Build runner and font generator |
+| `tools/` | `runner.py`: idf.py with MSYS scrubbed, for Git Bash on Windows (set `IDF_PATH`, `IDF_PYTHON_ENV_PATH`) |
 
 **Flashing the hub:** for updates, write only the app (`wardrive_bridge.bin` at `0x20000`). A full image at `0x0`
 erases the saved settings, and the board forgets it's a Freenove 4.0. To fix that, send `wdusb hello`,

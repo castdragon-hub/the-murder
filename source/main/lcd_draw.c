@@ -1899,9 +1899,14 @@ static void xl_nodes(const lcd_frame_t *f) {
 #else
     background();
 #endif
-    // "MURDER STATUS", barely there: part of the background, not a banner (still five taps to roost)
+    // "MURDER STATUS": solid gold with a glow, on a dark band so it reads over the radar (five taps on it roost)
     int tw = text_w(&font_term, "MURDER STATUS", 3);
-    text_ex(&font_term, (W - tw) / 2, 40, "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 3);
+    rrect(6, 10, W - 12, 42, 10, RGB(4, 6, 14), 12);
+    rrect_line(6, 10, W - 12, 42, 10, 1, C_GOLD, 9);
+    static const int8_t GD[][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };   // the glow, same spacing
+    for (size_t i = 0; i < sizeof(GD) / sizeof(GD[0]); i++)
+        text_ex(&font_term, (W - tw) / 2 + GD[i][0], 42 + GD[i][1], "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 3);
+    text_ex(&font_term, (W - tw) / 2, 42, "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 16);
     if (!f->st.n_nodes) {
         const int cy = 250;
         text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, cy + 70, "LISTENING FOR CROWS", C_DIM);
@@ -2158,6 +2163,73 @@ static void xl_coverage(const lcd_frame_t *f) {
     text(&font_small, 14, 442, "LIT = A CROW SWEEPS IT  |  RED = MISSED", C_FAINT);
     text_r(&font_small, W - 10, 456, f->version, C_FAINT);
     xl_dots(f, 471);
+}
+
+// ── The ISS overhead (the tracker crow says tracking): a green radar with the station on it, the pass's numbers ──
+// The station from the tracker's own splash art (iss_splash.svg), drawn in its coordinates: 300 wide, centered.
+static int s_iss_cx, s_iss_cy, s_iss_k;   // center, and scale in 1/1000
+static int ix(int v) { return s_iss_cx + v * s_iss_k / 1000; }
+static int iy(int v) { return s_iss_cy + v * s_iss_k / 1000; }
+static int is(int v) { int r = v * s_iss_k / 1000; return r < 1 ? 1 : r; }
+static void iss_rect(int x, int y, int w, int h, uint16_t c) { fill(ix(x), iy(y), is(w), is(h), c); }
+static void iss_panel(int x, int y, int w, int h) {   // a solar array: gold, darker cells across it
+    vgrad(ix(x), iy(y), is(w), is(h), RGB(217, 178, 90), RGB(138, 100, 32));
+    fill_a(ix(x), iy(y), is(w), 1, RGB(90, 66, 16), 12);
+    fill_a(ix(x), iy(y) + is(h) - 1, is(w), 1, RGB(90, 66, 16), 12);
+    for (int k = 1; k < 4; k++) fill_a(ix(x), iy(y) + is(h) * k / 4, is(w), 1, RGB(90, 66, 16), 9);
+}
+static void iss_draw(void) {
+    static const int XS[8] = { -148, -126, -104, -82, 66, 88, 110, 132 };
+    for (int i = 0; i < 8; i++) { iss_panel(XS[i], -78, 16, 72); iss_panel(XS[i], 6, 16, 72); }
+    iss_rect(-150, -4, 300, 8, RGB(201, 211, 220));                       // the main truss
+    for (int x = -150; x < 150; x += 20) fill_a(ix(x), iy(-4), 1, is(8), RGB(107, 122, 136), 12);
+    iss_rect(-50, 8, 10, 34, RGB(238, 243, 247));                         // radiators
+    iss_rect(40, 8, 10, 34, RGB(238, 243, 247));
+    rrect(ix(-9), iy(-60), is(18), is(120), is(6), RGB(230, 235, 239), 16);   // the pressurised modules
+    rrect(ix(-30), iy(-46), is(60), is(14), is(6), RGB(230, 235, 239), 16);
+    rrect(ix(-26), iy(30), is(52), is(13), is(6), RGB(230, 235, 239), 16);
+    rrect_line(ix(-9), iy(-60), is(18), is(120), is(6), 1, RGB(125, 138, 150), 16);
+    iss_panel(-40, 56, 31, 10);                                           // the Russian segment's arrays
+    iss_panel(9, 56, 31, 10);
+}
+
+static void iss_splash(const lcd_frame_t *f) {
+    const uint16_t G = RGB(57, 255, 143), G2 = RGB(159, 255, 200);
+    const bool sm = W < 300;
+    vgrad(0, 0, W, H, RGB(6, 34, 26), RGB(0, 6, 4));
+    const int cx = W / 2, cy = sm ? 124 : 196, R = sm ? 108 : 150;
+    for (int k = 1; k <= 4; k++) circle(cx, cy, R * k / 4, 1, G, k == 4 ? 11 : 6);
+    fill_a(cx - R, cy, 2 * R, 1, G, 5);
+    fill_a(cx, cy - R, 1, 2 * R, G, 5);
+    sweep(cx, cy, R, f->now);
+    s_iss_cx = cx;
+    s_iss_cy = cy + (int)((f->now / 700) % 3) - 1;   // a slow drift: it's moving
+    s_iss_k = (W - 34) * 1000 / 300;
+    iss_draw();
+    if ((f->now / 500) & 1) circle(ix(150) + 2, iy(0), sm ? 2 : 3, 0, RGB(255, 60, 60), 16);   // its light, blinking
+
+    const int ty = sm ? 254 : 388;
+    int tw = text_w(&font_term, "ISS OVERHEAD", sm ? 1 : 3);
+    for (int dx = -2; dx <= 2; dx += 2)
+        for (int dy = -2; dy <= 2; dy += 2)
+            if (dx || dy) text_ex(&font_term, (W - tw) / 2 + dx, ty + dy, "ISS OVERHEAD", sm ? 1 : 3, G, G, SOLID, 3);
+    text_ex(&font_term, (W - tw) / 2, ty, "ISS OVERHEAD", sm ? 1 : 3, G, G, SOLID, 16);
+    char a[24], b[20], c[20], line[64];
+    snprintf(a, sizeof(a), "%lu.%03lu MHZ", (unsigned long)(f->st.iss_khz / 1000), (unsigned long)(f->st.iss_khz % 1000));
+    snprintf(b, sizeof(b), "MAX EL %u", (unsigned)f->st.iss_el);
+    snprintf(c, sizeof(c), "%u PACKETS", (unsigned)f->st.iss_pkts);
+    if (sm) {
+        snprintf(line, sizeof(line), "%s  |  %s", a, b);
+        text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 22, line, G2);
+        snprintf(line, sizeof(line), "%s  |  TAP FOR CROWS", c);
+        text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 40, line, RGB(90, 160, 120));
+    } else {
+        snprintf(line, sizeof(line), "%s  |  %s  |  %s", a, b, c);
+        text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 28, line, G2);
+        text(&font_small, (W - text_w(&font_small, "TAP TO SEE THE CROWS", 0)) / 2, ty + 52, "TAP TO SEE THE CROWS",
+             RGB(90, 160, 120));
+    }
+    xl_dots(f, sm ? 312 : 471);
 }
 
 // ── The hub on 240x320 (CYD 2.8): the same pages as the 320x480 hubs, laid out for the smaller screen ──
@@ -2523,7 +2595,7 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
             if (al) {
                 uint16_t cc = crow_rgb[cy * CROW_W + cx];
                 int ca = al;
-                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 115 >> 8; }   // behind the grid: grey ghost, still plain to see
+                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 56 >> 8; }   // behind the grid: a faint grey ghost, the tiles come first
                 p = over565(p, cc, ca);
             }
 #endif
@@ -2687,7 +2759,7 @@ void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     else if (hub_sm) {   // the 240x320 hub: the same pages, its own layout
         int cp = lcd_murder_pages(f->st.n_nodes, W);
         if (f->zoom >= 0) f->renaming ? sm_rename(f) : sm_detail(f);
-        else if (f->page < cp) sm_nodes(f);
+        else if (f->page < cp) f->iss ? iss_splash(f) : sm_nodes(f);
         else if (f->page == cp) sm_coverage(f);
         else sm_info(f);
         if (f->roost_tap && f->zoom < 0) roost_countdown(f);
@@ -2695,7 +2767,7 @@ void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     else if (xl && f->st.head) {   // the hub: the crow pages, then coverage, then the board
         int cp = lcd_murder_pages(f->st.n_nodes, W);
         if (f->zoom >= 0) f->renaming ? xl_rename(f) : xl_detail(f);
-        else if (f->page < cp) xl_nodes(f);
+        else if (f->page < cp) f->iss ? iss_splash(f) : xl_nodes(f);
         else if (f->page == cp) xl_coverage(f);
         else xl_info(f);
         if (f->roost_tap && f->zoom < 0) roost_countdown(f);

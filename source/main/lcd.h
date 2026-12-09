@@ -76,7 +76,19 @@ typedef struct {
     lcd_node_t nodes[LCD_NODES_MAX];
     uint8_t  cover[LCD_COVER_N];   // head boards: boards sweeping each channel (see LCD_COVER_N)
     char     dash_ssid[16], dash_pass[17];   // the hub: its Wi-Fi dashboard's network and password ("" = off)
+    // The ISS tracker crow (a Raspberry Pi's WD-ISS beacon), when one is heard: its pass state and the pass
+    uint8_t  iss_state;      // LCD_ISS_*: 0xFF = no tracker heard lately
+    uint8_t  iss_el;         // max elevation of this / the next pass, degrees
+    uint16_t iss_mins;       // minutes until the next rise (0xFFFF unknown)
+    uint32_t iss_khz;        // downlink it listens on, kHz
+    uint16_t iss_pkts;       // packets heard this pass
+    bool     log_card;       // the hub's master log is going to its microSD card
 } lcd_status_t;
+#define LCD_ISS_NONE       0xFF
+#define LCD_ISS_IDLE       0
+#define LCD_ISS_ALERT      1
+#define LCD_ISS_TRACKING   2   // the station is overhead: the hub's grid shows the ISS splash
+#define LCD_ISS_PROCESSING 3
 
 typedef void (*lcd_fill_fn)(lcd_status_t *st);
 

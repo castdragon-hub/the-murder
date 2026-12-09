@@ -308,6 +308,8 @@ static volatile bool s_renaming;     // head: the open crow's rename screen show
 static lcd_rename_fn s_rename_fn;
 static volatile uint8_t s_pages = 3; // touch boards: pages a swipe goes through (head: crow pages + 2)
 static volatile uint8_t s_roost_taps;      // head: taps on the title bar so far (5 = roost)
+static volatile bool s_iss_show;           // head: the ISS splash is on the grid (the station is overhead)
+static volatile bool s_iss_hidden;         // head: a tap put it away for this pass
 static volatile uint32_t s_roost_tap_ms;   // the last of them
 static volatile uint32_t s_roost_at;   // the head's roost began (ms), 0 = not roosting
 static volatile bool s_head;         // the last frame was the head's (node grid on page 0, theme tap on page 2)
@@ -774,6 +776,9 @@ static void touch_task(void *arg) {
                     if (s_touch_fn) s_touch_fn(LCD_TOUCH_ROOST);
                     else lcd_roost();
                 }
+            } else if (s_head && s_iss_show && s_page < s_pages - 2) {   // the ISS splash on the grid: a tap puts it away
+                s_iss_hidden = true;
+                s_iss_show = false;
             } else if (s_head && s_page < s_pages - 2) {        // the Murder screen: open a crow to rename it
                 int sx = s_tp_flip_x ? PW - 1 - x0 : x0, sy = s_tp_flip_y ? PH - 1 - y0 : y0;
                 int k = lcd_node_slot(sx, sy, PW);
@@ -1425,6 +1430,13 @@ static void gather(lcd_frame_t *f, uint32_t now) {
         for (int i = 0; i < f->st.n_nodes; i++)
             if (!memcmp(f->st.nodes[i].mac, s_edit.mac, 6)) { s_edit = f->st.nodes[i]; break; }
     }
+    // The ISS overhead: its splash takes the grid (and the hub goes to the grid) until the pass ends or a tap hides it.
+    bool overhead = f->st.head && f->st.iss_state == LCD_ISS_TRACKING;
+    if (!overhead) s_iss_hidden = false;
+    bool show = overhead && !s_iss_hidden;
+    if (show && !s_iss_show && s_zoom < 0) s_page = 0;   // a pass just began: to the grid
+    s_iss_show = show;
+    f->iss = show;
     f->pages = s_pages;
     f->zoom = s_zoom;
     f->renaming = s_renaming;

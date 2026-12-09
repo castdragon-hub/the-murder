@@ -76,6 +76,7 @@
 #include "lcd.h"
 #include "apcount.h"
 #include "sdrun.h"
+#include "hublog.h"
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "esp_private/esp_modem_clock.h"
 #include "hal/modem_syscon_ll.h"
@@ -3688,6 +3689,15 @@ static int stored_lcd_mode(void) {
     return v >= 0 && v <= 2 ? (int)v : 0;
 }
 
+/// The hub's master log on its microSD card (hublog): the Freenove 4.0's SDMMC slot, a CYD's SPI slot. The Grande has none.
+__attribute__((unused)) static void hub_log_start(const board_def_t *b) {
+    char h[120];
+    snprintf(h, sizeof(h), "%s hub log, %s (%s)", MURDER_VERSION, b->name, b->id);
+    hublog_set_header(h);
+    if (s_board == BOARD_FREENOVE_S3_40) hublog_start_sdmmc(38, 40, 39);
+    else if (s_board == BOARD_CYD28 || s_board == BOARD_CYD35) hublog_start_spi(18, 19, 23, 5);
+}
+
 static void board_init(void) {
     heap_check("boot: before gauge probe");
     lcd_set_mini_pin5(stored_lcd_mode());
@@ -3833,6 +3843,7 @@ static void board_init(void) {
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);   // its WS2812 loaded the saved stealth setting above: the screen follows it
+        hub_log_start(b);   // the master log, when a card is in its SDMMC slot (CLK 38, CMD 40, D0 39)
     }
 #endif
 #if CONFIG_IDF_TARGET_ESP32
@@ -3842,6 +3853,7 @@ static void board_init(void) {
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);
+        if (s_board != BOARD_TP_GRANDE) hub_log_start(b);   // CYD: the card on VSPI (SCK 18, MISO 19, MOSI 23, CS 5)
     }
 #endif
     heap_check("boot: after LED start");
@@ -3971,6 +3983,7 @@ static void cmd_help(void) {
     send_line("  theme [name|next]  screen color theme (cyan, amber, green, red, violet)");
     send_line("  dash [pass <8-63 chars>]  the head's Wi-Fi dashboard (network, password, address)");
     send_line("  alarm [on|off] the head's fleet alarm (node lost, stopped, battery low, hot)");
+    send_line("  hublog          the hub's master log on its microSD card: file, lines written");
     send_line("  roost         the head: nest screen, then deep sleep until BOOT (or hold the screen 10 s)");
     send_line("  nodename [<id> [name]]  name a node on the head's grid (nodename WD-A954 Truck)");
     send_line("  bt on|off     scan Bluetooth instead of Wi-Fi");
@@ -4282,6 +4295,8 @@ static void exec_command(char *p) {
     else if (!strcmp(word, "roost"))    cmd_roost();
     else if (!strcmp(word, "dash"))     cmd_dash(rest);
     else if (!strcmp(word, "alarm"))    cmd_alarm(rest);
+    else if (!strcmp(word, "hublog"))   send_line("hublog %s  lines %lu  dropped %lu", hublog_ready() ? hublog_file() : "no card",
+                                                  (unsigned long)hublog_lines(), (unsigned long)hublog_dropped());
     else if (!strcmp(word, "screen"))   cmd_screen();
     else if (!strcmp(word, "coproc"))   cmd_coproc(rest);
     else if (!strcmp(word, "csi"))      cmd_csi(rest);
@@ -5565,6 +5580,9 @@ typedef struct {
     char     holder[19];
     uint8_t  board, batt, flags;
     bool     screen, have_status, iss;   // iss: the ISS tracker's WD-ISS beacon (a gold crow)
+    uint8_t  iss_state, iss_el;          // the tracker's pass state (bits 0-1) and the pass's max elevation
+    uint16_t iss_mins;                   // minutes to the next rise
+    uint32_t iss_khz;                    // the frequency it listens on
     int8_t   temp, rssi;
     uint16_t count;
     uint64_t chan_bits;
@@ -5663,7 +5681,11 @@ static void cn_on_rename(const uint8_t mac[6], const char *nick) {
         if (s_nw[i].last_ms && !memcmp(s_nw[i].mac, mac, 6)) { tail[0] = s_nw[i].tail[0]; tail[1] = s_nw[i].tail[1]; }
     portEXIT_CRITICAL(&s_nw_mux);
     if (!cn_set(mac, nick, tail)) ESP_LOGW(TAG, "rename: all %d nickname slots used", CN_MAX);
-    else ESP_LOGI(TAG, "rename: WD-%02X%02X = '%s'", tail[0], tail[1], nick);
+    else {
+        ESP_LOGI(TAG, "rename: WD-%02X%02X = '%s'", tail[0], tail[1], nick);
+        hublog_printf("rename,WD-%02X%02X,%s,%02X:%02X:%02X:%02X:%02X:%02X,,,,,,,", tail[0], tail[1], nick[0] ? nick : "(default)",
+                      mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
+    }
 }
 
 // "WD-A954", "wd-a954" or "A954" -> the two id bytes.
@@ -5786,6 +5808,10 @@ static void nw_update(const struct ble_gap_disc_desc *d) {
         n->flags = 0;                                   // the ISS crow neither scans nor is held
         n->count = (uint16_t)(iss[12] | (iss[13] << 8)); // packets heard this pass
         n->temp = -128;
+        n->iss_state = iss[4] & 0x03;                   // 0 idle, 1 alert, 2 tracking, 3 processing
+        n->iss_mins = (uint16_t)(iss[5] | (iss[6] << 8));
+        n->iss_el = iss[7];
+        n->iss_khz = (uint32_t)iss[8] | ((uint32_t)iss[9] << 8) | ((uint32_t)iss[10] << 16) | ((uint32_t)iss[11] << 24);
     }
     if (ext) {
         n->screen = ext[0] & 0x08;
@@ -5860,11 +5886,20 @@ static void nodes_fill(lcd_status_t *st) {
     uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     lcd_node_t *tmp = st->nodes;
     int n = 0;
+    st->iss_state = LCD_ISS_NONE;
+    st->log_card = hublog_ready();
     portENTER_CRITICAL(&s_nw_mux);
     for (int i = 0; i < NW_MAX && n < LCD_NODES_MAX; i++) {
         const nw_node_t *w = &s_nw[i];
         if (!w->last_ms) continue;
         bool live = now - w->last_ms <= NW_DEAD_MS;
+        if (w->iss && now - w->last_ms <= 30000) {   // the ISS tracker, heard in the last 30 s: its pass for the screen
+            st->iss_state = w->iss_state;
+            st->iss_el = w->iss_el;
+            st->iss_mins = w->iss_mins;
+            st->iss_khz = w->iss_khz;
+            st->iss_pkts = w->count;
+        }
         // The fleet's coverage: a crow sweeping Wi-Fi (or capturing) covers the channels in its advertised plan.
         if (live && (w->flags & 0x02) && (((w->flags >> 2) & 3) == 0 || ((w->flags >> 2) & 3) == 2))
             for (int j = 0; j < LCD_COVER_N; j++)
@@ -5961,6 +5996,67 @@ static void nodes_alarm_tick(void) {
         }
     }
     if (fire[0] && s_alarm_on && !s_led_stealth) head_alarm(fire);
+}
+
+// ── The hub's master log (hublog, on its microSD card): crows joining, dropping and coming back, a snapshot of every
+// live crow each 30 s (its count is what it finds), and the ISS tracker's pass states. One CSV line each. ──
+static struct { uint8_t mac[6]; bool seen, alive; uint32_t snap_ms; uint8_t iss_state; } s_lg[NW_MAX];
+
+static void nodes_log_tick(void) {
+    if (!nodes_head() || !hublog_ready()) return;
+    static const char *const TYPE[] = { "unknown", "2.4ghz", "5ghz", "dual", "mesh", "bt", "iss" };
+    static const char *const ISS[] = { "idle", "alert", "tracking", "processing" };
+    static nw_node_t cp[NW_MAX];
+    static char nm[NW_MAX][NN_LEN + 1];
+    portENTER_CRITICAL(&s_nw_mux);
+    memcpy(cp, s_nw, sizeof(cp));
+    for (int i = 0; i < NW_MAX; i++) {
+        const char *x = cn_find(cp[i].mac);
+        if (!x) x = nn_find(cp[i].tail);
+        strlcpy(nm[i], x ? x : "", sizeof(nm[i]));
+    }
+    portEXIT_CRITICAL(&s_nw_mux);
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    for (int i = 0; i < NW_MAX; i++) {
+        const nw_node_t *w = &cp[i];
+        if (memcmp(s_lg[i].mac, w->mac, 6)) { memset(&s_lg[i], 0, sizeof(s_lg[i])); memcpy(s_lg[i].mac, w->mac, 6); }
+        if (!w->last_ms) continue;
+        char id[10], mac[18], band[16], temp[6], batt[6], state[28];
+        if (w->iss) strlcpy(id, "WD-ISS", sizeof(id));
+        else snprintf(id, sizeof(id), "WD-%02X%02X", w->tail[0], w->tail[1]);
+        const char *name = nm[i][0] ? nm[i] : w->iss ? "ISS" : id + 3;
+        snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", w->mac[5], w->mac[4], w->mac[3], w->mac[2], w->mac[1], w->mac[0]);
+        uint8_t bands = (uint8_t)((w->chan_bits & 0x3FFF ? 1 : 0) | (w->chan_bits >> 14 ? 2 : 0));
+        uint8_t type = crow_type_of(w, bands);
+        bool alive = now - w->last_ms <= 60000;
+        if (w->iss && alive && w->iss_state != s_lg[i].iss_state) {   // a pass begins, ends, its pictures are processed
+            s_lg[i].iss_state = w->iss_state;
+            hublog_printf("iss_%s,%s,%s,%s,iss,%lu.%03lumhz,%u,%d,,,el=%u rise_in=%s%u", ISS[w->iss_state & 3], id, name,
+                          mac, (unsigned long)(w->iss_khz / 1000), (unsigned long)(w->iss_khz % 1000), (unsigned)w->count,
+                          (int)w->rssi, (unsigned)w->iss_el, w->iss_mins == 0xFFFF ? "?" : "",
+                          w->iss_mins == 0xFFFF ? 0u : (unsigned)w->iss_mins);
+        }
+        const char *ev = NULL;
+        if (!s_lg[i].seen) { s_lg[i].seen = true; ev = "join"; }
+        else if (s_lg[i].alive && !alive) ev = "drop";
+        else if (!s_lg[i].alive && alive) ev = "back";
+        else if (alive && now - s_lg[i].snap_ms >= 30000) ev = "status";
+        s_lg[i].alive = alive;
+        if (!ev) continue;
+        s_lg[i].snap_ms = now;
+        if (w->iss) snprintf(band, sizeof(band), "%lu.%03lumhz", (unsigned long)(w->iss_khz / 1000), (unsigned long)(w->iss_khz % 1000));
+        else strlcpy(band, type == CROW_BT ? "bt" : bands == 3 ? "2.4+5" : bands == 2 ? "5" : bands == 1 ? "2.4" : "", sizeof(band));
+        if (w->temp != -128) snprintf(temp, sizeof(temp), "%d", (int)w->temp); else temp[0] = 0;
+        if (w->batt != 0xFF) snprintf(batt, sizeof(batt), "%u", (unsigned)w->batt); else batt[0] = 0;
+        if (w->iss) strlcpy(state, ISS[w->iss_state & 3], sizeof(state));
+        else {
+            static const char *const MODE[] = { "wifi", "bt", "capture", "radar" };
+            snprintf(state, sizeof(state), "%s %s%s", w->flags & 0x02 ? "scanning" : "idle", MODE[(w->flags >> 2) & 3],
+                     w->flags & 0x01 ? " linked" : "");
+        }
+        hublog_printf("%s,%s,%s,%s,%s,%s,%u,%d,%s,%s,%s", ev, id, name, mac, TYPE[type < 7 ? type : 0], band,
+                      (unsigned)w->count, (int)w->rssi, temp, batt, state);
+    }
 }
 
 static void cmd_alarm(const char *arg) {
@@ -6108,6 +6204,7 @@ static void nodes_watch_pause(void) {}
 static void nodes_fill(lcd_status_t *st) { (void)st; }
 static void cn_on_rename(const uint8_t mac[6], const char *nick) { (void)mac; (void)nick; }
 static void nodes_alarm_tick(void) {}
+static void nodes_log_tick(void) {}
 static void nodes_dash_start(void) {}
 static void cmd_dash(const char *arg) { (void)arg; send_line("dash: only the head board"); }
 static void cmd_alarm(const char *arg) { (void)arg; send_line("alarm: only the head board"); }
@@ -6386,6 +6483,7 @@ static void health_task(void *arg) {
         if ((s_has_batt || s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40) && now - last_batt >= 30000) { last_batt = now; battery_read(); }   // the I2C gauge only (the S3 3.5: a battery can be plugged in later)
         nodes_watch_poke();   // the head screen's advert watch, back on the air whenever the scanner is free
         nodes_alarm_tick();
+        nodes_log_tick();
 #if COPROC
         coproc_tick(now);
 #endif

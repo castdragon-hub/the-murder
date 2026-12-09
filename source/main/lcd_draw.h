@@ -38,6 +38,7 @@ typedef struct {
     bool renaming;                      // head: the open crow shows its rename screen (else its details)
     bool rot180;                        // head: the screen is turned 180 degrees (info page SCREEN row)
     uint8_t roost_tap;                  // head: taps on the title bar so far toward roosting (0 = none, 5 roosts)
+    bool iss;                           // head: the ISS is overhead (its tracker crow says tracking): the grid shows it
 } lcd_frame_t;
 
 // The hub's screens come in two sizes: 320x480 (Freenove 4.0, ThingPulse Grande, CYD 3.5) and 240x320 (CYD 2.8).

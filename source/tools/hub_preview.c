@@ -107,7 +107,16 @@ int main(int argc, char **argv) {
     f.page = 3;
     save(dir, "9-board", &f);
 
+    f.page = 0;
+    f.iss = true;   // the ISS overhead: its splash takes the grid
+    f.st.iss_state = LCD_ISS_TRACKING;
+    f.st.iss_khz = 145825;
+    f.st.iss_el = 54;
+    f.st.iss_pkts = 12;
+    save(dir, "10-iss-overhead", &f);
+    f.iss = false;
+
     f.roost = 1;
-    save(dir, "10-roost", &f);
+    save(dir, "11-roost", &f);
     return 0;
 }
