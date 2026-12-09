@@ -95,7 +95,7 @@ static const char *TAG = "WardriveESP";
 #define FW_VERSION     "1.7.12"
 // The Murder's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
 // version the phone app compares for updates. Bump this with every Murder release (and tag it vMAJOR.MINOR.PATCH).
-#define MURDER_VERSION "Murder 1.2.0"
+#define MURDER_VERSION "Murder 1.3.0"
 // Shown by `info` and the boot log only. Never part of FW_VERSION: the apps compare versions number by number, so
 // "1.6.6-dev" would read as 1.6.0 and get offered the published firmware as an "update".
 #define FW_TAG         ""
