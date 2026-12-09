@@ -5926,9 +5926,10 @@ static void nodes_fill(lcd_status_t *st) {
         o->age_s = (uint8_t)(age > 250 ? 250 : age);
         o->bands = (uint8_t)((w->chan_bits & 0x3FFF ? 1 : 0) | (w->chan_bits >> 14 ? 2 : 0));
         o->type = crow_type_of(w, o->bands);
-        if (w->iss) {   // the ISS tracker: show it as WD-ISS, "ISS" until the owner renames it
+        if (w->iss) {   // the Pi tracker: WD-ISS. Until the owner renames it, "SPACE" while a pass is on (coming, overhead,
+                        // its pictures processing), "PLANE" the rest of the time (6 letters fit; "SPACE STATION" does not)
             strlcpy(o->id, "WD-ISS", sizeof(o->id));
-            if (!o->named) strlcpy(o->name, "ISS", CROW_NICK + 1);
+            if (!o->named) strlcpy(o->name, w->iss_state ? "SPACE" : "PLANE", CROW_NICK + 1);
         }
     }
     portEXIT_CRITICAL(&s_nw_mux);
@@ -6024,7 +6025,7 @@ static void nodes_log_tick(void) {
         char id[10], mac[18], band[16], temp[6], batt[6], state[28];
         if (w->iss) strlcpy(id, "WD-ISS", sizeof(id));
         else snprintf(id, sizeof(id), "WD-%02X%02X", w->tail[0], w->tail[1]);
-        const char *name = nm[i][0] ? nm[i] : w->iss ? "ISS" : id + 3;
+        const char *name = nm[i][0] ? nm[i] : w->iss ? (w->iss_state ? "SPACE" : "PLANE") : id + 3;
         snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", w->mac[5], w->mac[4], w->mac[3], w->mac[2], w->mac[1], w->mac[0]);
         uint8_t bands = (uint8_t)((w->chan_bits & 0x3FFF ? 1 : 0) | (w->chan_bits >> 14 ? 2 : 0));
         uint8_t type = crow_type_of(w, bands);

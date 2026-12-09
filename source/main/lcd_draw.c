@@ -1752,9 +1752,10 @@ static void xl_info(const lcd_frame_t *f) {
         snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
         xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
     }
-    if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
-    else snprintf(b, sizeof(b), "USB POWER");
-    xl_row(y, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+    if (st->batt_pct >= 0) {   // no battery (the Grande, a CYD on USB): no row for one
+        snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+        xl_row(y, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+    }
     if (f->touch && f->st.head) {   // the head: a tap here picks the next color theme
         char t[32];
         snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
@@ -1902,11 +1903,11 @@ static void xl_nodes(const lcd_frame_t *f) {
     // "MURDER STATUS": solid gold with a glow, on a dark band so it reads over the radar (five taps on it roost)
     int tw = text_w(&font_term, "MURDER STATUS", 3);
     rrect(6, 10, W - 12, 42, 10, RGB(4, 6, 14), 12);
-    rrect_line(6, 10, W - 12, 42, 10, 1, C_GOLD, 9);
+    rrect_line(6, 10, W - 12, 42, 10, 1, C_GOLD, 6);
     static const int8_t GD[][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };   // the glow, same spacing
     for (size_t i = 0; i < sizeof(GD) / sizeof(GD[0]); i++)
-        text_ex(&font_term, (W - tw) / 2 + GD[i][0], 42 + GD[i][1], "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 3);
-    text_ex(&font_term, (W - tw) / 2, 42, "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 16);
+        text_ex(&font_term, (W - tw) / 2 + GD[i][0], 42 + GD[i][1], "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 2);
+    text_ex(&font_term, (W - tw) / 2, 42, "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 10);
     if (!f->st.n_nodes) {
         const int cy = 250;
         text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, cy + 70, "LISTENING FOR CROWS", C_DIM);
@@ -1942,6 +1943,17 @@ static void dt_tile(int x, int y, int w, const char *label, const char *value, u
     text(&font_small, x + 15, y + 17, label, C_DIM);
     const lcd_font_t *vf = text_w(&font_med, value, 0) <= w - 20 ? &font_med : &font_mid;
     text(vf, x + 15, y + 41, value, C_WHITE);
+}
+
+// The ISS tracker's tiles: the downlink it listens on, and where it is in the pass, in place of BAND and MODE.
+static const char *iss_freq(char *b, size_t n, const lcd_frame_t *f) {
+    if (f->st.iss_state == LCD_ISS_NONE || !f->st.iss_khz) return "--";
+    snprintf(b, n, "%lu.%03lu MHZ", (unsigned long)(f->st.iss_khz / 1000), (unsigned long)(f->st.iss_khz % 1000));
+    return b;
+}
+static const char *iss_pass(const lcd_frame_t *f) {
+    static const char *const P[] = { "WAITING", "ALERT", "TRACKING", "PROCESSING" };
+    return f->st.iss_state == LCD_ISS_NONE ? "--" : P[f->st.iss_state & 3];
 }
 
 static void xl_detail(const lcd_frame_t *f) {
@@ -1984,13 +1996,17 @@ static void xl_detail(const lcd_frame_t *f) {
     int tw = (W - 22) / 2, x2 = 8 + tw + 6;
     snprintf(b, sizeof(b), "%d DBM", (int)n->rssi);
     dt_tile(8, 254, tw, "SIGNAL", b, n->rssi > -65 ? C_GREEN : n->rssi > -80 ? C_AMBER : C_RED);
-    dt_tile(x2, 254, tw, "BAND", crow_band(n), c);
+    char fq[20];
+    const bool iss = n->type == CROW_ISS;
+    if (iss) dt_tile(x2, 254, tw, "FREQUENCY", iss_freq(fq, sizeof(fq), f), c);
+    else dt_tile(x2, 254, tw, "BAND", crow_band(n), c);
     if (n->temp != -128) snprintf(b, sizeof(b), "%dF", (int)n->temp * 9 / 5 + 32); else snprintf(b, sizeof(b), "--");
     dt_tile(8, 308, tw, "TEMP", b, n->temp != -128 && n->temp > 60 ? C_RED : C_EDGE);
     if (n->batt != 0xFF) snprintf(b, sizeof(b), "%u%%", (unsigned)n->batt); else snprintf(b, sizeof(b), "--");
     dt_tile(x2, 308, tw, "BATTERY", b, n->batt == 0xFF ? C_EDGE : n->batt > 40 ? C_GREEN : n->batt > 15 ? C_AMBER : C_RED);
     static const char *const MODES[] = { "WI-FI", "BLUETOOTH", "CAPTURE", "RADAR" };
-    dt_tile(8, 362, tw, "MODE", n->flags & LCD_NODE_SCANNING ? MODES[n->mode & 3] : "IDLE", c);
+    if (iss) dt_tile(8, 362, tw, "PASS", iss_pass(f), f->st.iss_state == LCD_ISS_TRACKING ? C_GREEN : c);
+    else dt_tile(8, 362, tw, "MODE", n->flags & LCD_NODE_SCANNING ? MODES[n->mode & 3] : "IDLE", c);
     dt_tile(x2, 362, tw, "ID", n->id, C_EDGE);
 
     // BACK, RENAME
@@ -2286,7 +2302,7 @@ static void sm_nodes(const lcd_frame_t *f) {
     rrect(4, 4, W - 8, 28, 8, C_GOLD, 3);
     rrect_line(4, 4, W - 8, 28, 8, 1, C_GOLD, 12);
     int tw = text_w(&font_title, "MURDER STATUS", 2);
-    text_ex(&font_title, (W - tw) / 2, 25, "MURDER STATUS", 2, C_GOLD, C_GOLD, SOLID, 16);
+    text_ex(&font_title, (W - tw) / 2, 25, "MURDER STATUS", 2, C_GOLD, C_GOLD, SOLID, 11);
     if (!f->st.n_nodes) {
         text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, 160, "LISTENING FOR CROWS", C_DIM);
         text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS THE MURDER", 0)) / 2, 182,
@@ -2342,13 +2358,17 @@ static void sm_detail(const lcd_frame_t *f) {
     int tw = (W - 16) / 2, x2 = 6 + tw + 4;
     snprintf(b, sizeof(b), "%d DBM", (int)n->rssi);
     sm_dt_tile(6, 150, tw, "SIGNAL", b, n->rssi > -65 ? C_GREEN : n->rssi > -80 ? C_AMBER : C_RED);
-    sm_dt_tile(x2, 150, tw, "BAND", crow_band(n), c);
+    char fq[20];
+    const bool iss = n->type == CROW_ISS;
+    if (iss) sm_dt_tile(x2, 150, tw, "FREQUENCY", iss_freq(fq, sizeof(fq), f), c);
+    else sm_dt_tile(x2, 150, tw, "BAND", crow_band(n), c);
     if (n->temp != -128) snprintf(b, sizeof(b), "%dF", (int)n->temp * 9 / 5 + 32); else snprintf(b, sizeof(b), "--");
     sm_dt_tile(6, 194, tw, "TEMP", b, n->temp != -128 && n->temp > 60 ? C_RED : C_EDGE);
     if (n->batt != 0xFF) snprintf(b, sizeof(b), "%u%%", (unsigned)n->batt); else snprintf(b, sizeof(b), "--");
     sm_dt_tile(x2, 194, tw, "BATTERY", b, n->batt == 0xFF ? C_EDGE : n->batt > 40 ? C_GREEN : n->batt > 15 ? C_AMBER : C_RED);
     static const char *const MODES[] = { "WI-FI", "BLUETOOTH", "CAPTURE", "RADAR" };
-    sm_dt_tile(6, 238, tw, "MODE", n->flags & LCD_NODE_SCANNING ? MODES[n->mode & 3] : "IDLE", c);
+    if (iss) sm_dt_tile(6, 238, tw, "PASS", iss_pass(f), f->st.iss_state == LCD_ISS_TRACKING ? C_GREEN : c);
+    else sm_dt_tile(6, 238, tw, "MODE", n->flags & LCD_NODE_SCANNING ? MODES[n->mode & 3] : "IDLE", c);
     sm_dt_tile(x2, 238, tw, "ID", n->id, C_EDGE);
 
     rrect(6, SD_BTN_Y, 110, SD_BTN_H, 9, C_CROWBOX, 16);
@@ -2459,9 +2479,10 @@ static void sm_info(const lcd_frame_t *f) {
         reg_row(y, "DASH PASS", st->dash_pass, C_GOLD); y += 22;
     }
     reg_row(lcd_info_rot_y(W), "SCREEN (TAP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN);
-    if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
-    else snprintf(b, sizeof(b), "USB POWER");
-    reg_row(lcd_info_rot_y(W) + 22, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+    if (st->batt_pct >= 0) {   // no battery on a USB-powered CYD: no row for one
+        snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+        reg_row(lcd_info_rot_y(W) + 22, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+    }
     if (f->touch) {
         char t[32];
         snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
@@ -2595,7 +2616,7 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
             if (al) {
                 uint16_t cc = crow_rgb[cy * CROW_W + cx];
                 int ca = al;
-                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 56 >> 8; }   // behind the grid: a faint grey ghost, the tiles come first
+                if (lvl < 256) { cc = crow_ghost(cc); ca = al * 85 >> 8; }   // behind the grid: a grey ghost, plain but behind the tiles
                 p = over565(p, cc, ca);
             }
 #endif
@@ -2683,8 +2704,10 @@ static void xl_roost(const lcd_frame_t *f) {
         seg(x0, y0, x1, y1, 2, TW[nest_rand(4)], 16);
     }
 
-    // the battery, sunk into the nest, filling up
+    // the battery, sunk into the nest, filling up (an empty nest when the board has none)
+    const bool has_batt = f->st.batt_pct >= 0;
     const int bw = 96, bh = 66, bx = (W - bw - 8) / 2, by = rim - 62;
+    if (has_batt) {
     rrect(bx, by, bw, bh, 10, RGB(20, 28, 36), 16);
     rrect_line(bx, by, bw, bh, 10, 4, RGB(210, 220, 228), 16);
     rrect(bx + bw, by + 20, 10, 26, 3, RGB(210, 220, 228), 16);
@@ -2693,6 +2716,7 @@ static void xl_roost(const lcd_frame_t *f) {
         int sx = bx + 10 + i * 20;
         if (i < lit) { rrect(sx, by + 10, 16, bh - 20, 3, C_GREEN, 16); rrect(sx - 2, by + 8, 20, bh - 16, 4, C_GREEN, 3); }
         else rrect(sx, by + 10, 16, bh - 20, 3, C_GREEN, 3);
+    }
     }
 
     // the bowl, in front: a dark fill, then twigs woven across it, then the lip
@@ -2732,8 +2756,9 @@ static void xl_roost(const lcd_frame_t *f) {
     int tw = text_w(&font_head, "ROOSTING", 4);
     glow(&font_head, (W - tw) / 2, ty, "ROOSTING", C_TEAL, 2);
     text_ex(&font_head, (W - tw) / 2, ty, "ROOSTING", 4, C_CYAN, C_MAG, HORIZ, 16);
-    tw = text_w(&font_title, "BATTERY CHARGING", sm ? 0 : 2);
-    text_ex(&font_title, (W - tw) / 2, ty + (sm ? 26 : 32), "BATTERY CHARGING", sm ? 0 : 2, C_GREEN, C_GREEN, SOLID, 16);
+    const char *sub = has_batt ? "BATTERY CHARGING" : "RESTING";
+    tw = text_w(&font_title, sub, sm ? 0 : 2);
+    text_ex(&font_title, (W - tw) / 2, ty + (sm ? 26 : 32), sub, sm ? 0 : 2, C_GREEN, C_GREEN, SOLID, 16);
     tw = text_w(&font_small, "PRESS BOOT TO WAKE", 1);
     text_ex(&font_small, (W - tw) / 2, ty + (sm ? 48 : 60), "PRESS BOOT TO WAKE", 1, C_DIM, C_DIM, SOLID, 16);
 }
