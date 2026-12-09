@@ -36,7 +36,7 @@ void hublog_printf(const char *fmt, ...) { (void)fmt; }
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "soc/soc_caps.h"
-#if SOC_SDMMC_HOST_SUPPORTED
+#if CONFIG_IDF_TARGET_ESP32S3   // SDMMC: the Freenove 4.0 only (on the ESP32 its driver costs IRAM the CYDs lack)
 #include "driver/sdmmc_host.h"
 #endif
 
@@ -44,7 +44,7 @@ static const char *TAG = "WardriveESP";
 
 #define MOUNT    "/hub"
 #define DIRNAME  MOUNT "/murder"
-#define LINE_MAX 160
+#define HL_LINE 160
 #define Q_LEN    32
 #define RETRY_MS 60000   // no card: look again a minute later (a card put in after boot)
 #define SYNC_MS  5000    // lines reach the card at least this often
@@ -68,7 +68,7 @@ static bool mount(void) {
                                             .allocation_unit_size = 16 * 1024 };
     esp_err_t e = ESP_FAIL;
     if (s_slot == SLOT_SDMMC) {
-#if SOC_SDMMC_HOST_SUPPORTED
+#if CONFIG_IDF_TARGET_ESP32S3   // SDMMC: the Freenove 4.0 only (on the ESP32 its driver costs IRAM the CYDs lack)
         sdmmc_host_t h = SDMMC_HOST_DEFAULT();
         sdmmc_slot_config_t sc = SDMMC_SLOT_CONFIG_DEFAULT();
         sc.width = 1;
@@ -137,7 +137,7 @@ static bool open_log(void) {
 
 static void task(void *arg) {
     (void)arg;
-    static char line[LINE_MAX];
+    static char line[HL_LINE];
     uint32_t next_try = now_ms() + 3000, last_sync = now_ms();
     bool dirty = false;
     for (;;) {
@@ -178,7 +178,7 @@ static void task(void *arg) {
 
 static void start(void) {
     if (s_q) return;
-    s_q = xQueueCreate(Q_LEN, LINE_MAX);
+    s_q = xQueueCreate(Q_LEN, HL_LINE);
     if (!s_q || xTaskCreate(task, "hublog", 4096, NULL, 1, NULL) != pdPASS) {
         ESP_LOGW(TAG, "hublog: no memory");
         s_slot = SLOT_NONE;
@@ -207,7 +207,7 @@ uint32_t hublog_dropped(void) { return s_dropped; }
 
 void hublog_printf(const char *fmt, ...) {
     if (!s_q || !s_ready) return;
-    char line[LINE_MAX];
+    char line[HL_LINE];
     int n = snprintf(line, sizeof(line), "%lu,", (unsigned long)(now_ms() / 1000));
     va_list ap;
     va_start(ap, fmt);

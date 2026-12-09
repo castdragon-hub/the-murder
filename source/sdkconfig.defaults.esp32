@@ -4,3 +4,5 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_USE_MALLOC=y
 # CYD boards (ESP32-2432S028 / ESP32-3248S035) have no PSRAM: boot without it instead of stopping
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# Optimize for size: the hub (Wi-Fi AP + Bluetooth + screen + SD log) is a few KB past the classic ESP32's IRAM at -Og
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
