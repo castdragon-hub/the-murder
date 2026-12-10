@@ -317,6 +317,7 @@ static volatile uint8_t s_head_nodes;
 static bool s_tp_flip_x, s_tp_flip_y;
 static volatile bool s_rot180, s_rot_dirty;   // hub screens turned 180 degrees; dirty = the panel hasn't been told yet
 static volatile bool s_invert;       // colors inverted (0x21): some CYD batches' panels need it
+static volatile bool s_invert_set;   // s_invert was set (saved or typed): send it at start, even "off" over an init's 0x21
 static bool s_tp_swap;               // resistive touch: X and Y swapped (some CYD batches)
 
 // Channel activity from AP sightings (14 × 2.4 GHz, then 28 × 5 GHz). The counts themselves come from apcount via the
@@ -1143,6 +1144,12 @@ static bool fnv40_i2c_pulled_up(void) {
 static bool is_st7796_id(const uint8_t *r) {   // ID4 (00 77 96), with or without the dummy byte in front
     return (r[1] == 0x77 && r[2] == 0x96) || (r[2] == 0x77 && r[3] == 0x96) || (r[0] == 0x77 && r[1] == 0x96);
 }
+static bool is_ili9341_id(const uint8_t *r) {   // ID4 (00 93 41): the Freenove 2.8"'s panel, same touch chip and pins
+    return (r[1] == 0x93 && r[2] == 0x41) || (r[2] == 0x93 && r[3] == 0x41) || (r[0] == 0x93 && r[1] == 0x41);
+}
+static bool id_blank(const uint8_t *r) {        // nothing drove MISO: all low or all high
+    return (!r[0] && !r[1] && !r[2] && !r[3]) || (r[0] == 0xFF && r[1] == 0xFF && r[2] == 0xFF && r[3] == 0xFF);
+}
 #endif
 
 bool lcd_probe_freenove40(bool stored) {
@@ -1183,7 +1190,7 @@ bool lcd_probe_freenove40(bool stored) {
     s_pins = &PINS_FNV40;
     spi_bus_config_t sb = { .mosi_io_num = PIN_MOSI, .miso_io_num = PIN_MISO, .sclk_io_num = PIN_SCLK,
                             .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * SH * 2 + 16 };
-    bool ok = false;
+    bool ok = false, loose = false;
     uint8_t r4[4] = {0}, r3[4] = {0};
     if (spi_bus_initialize(HOST, &sb, SPI_DMA_CH_AUTO) == ESP_OK) {
         s_bus = true;
@@ -1195,9 +1202,15 @@ bool lcd_probe_freenove40(bool stored) {
             read_reg(0xD3, r3, 4, true);
             ok = is_st7796_id(r3);
         }
+        // Some FNK0104S panels never return 77 96 (one read 00 7f df 00 on the bench, 2026-12-10, and ran fine as an
+        // ST7796). The FT6336 already narrows it to the Freenove 4.0 or 2.8, and the 2.8's ILI9341 answers its own ID
+        // clearly: an answer that is neither blank nor an ILI9341 is the 4.0.
+        loose = !ok && has_ft && !id_blank(r4) && !is_ili9341_id(r4) && !is_ili9341_id(r3);
         ESP_LOGI(TAG, "fnv40 probe: ID4 4-wire %02x %02x %02x %02x, 3-wire %02x %02x %02x %02x -> %s",
                  r4[0], r4[1], r4[2], r4[3], r3[0], r3[1], r3[2], r3[3],
-                 ok ? "ST7796" : stored ? "no ID read, stored identity says Freenove 4.0" : "none");
+                 ok ? "ST7796" : loose ? "not an ILI9341, FT6336 answered: Freenove 4.0"
+                    : stored ? "no ID read, stored identity says Freenove 4.0" : "none");
+        ok = ok || loose;
     }
     snprintf(s_probe_note, sizeof(s_probe_note), "fnv40: ft6336 %02x id4 %02x%02x%02x%02x/%02x%02x%02x%02x -> %s",
              ft, r4[0], r4[1], r4[2], r4[3], r3[0], r3[1], r3[2], r3[3], ok ? "match" : stored ? "stored" : "none");
@@ -1493,6 +1506,14 @@ static uint8_t panel_madctl(void) {
         if (s_panel->init[i].c == 0x36 && s_panel->init[i].n) return s_panel->init[i].p[0];
     return 0x48;
 }
+// The panel's own inversion (its init table's last 0x20 / 0x21).
+static bool panel_inverts(void) {
+    bool on = false;
+    for (size_t i = 0; s_panel && i < s_panel->n_init; i++)
+        if (s_panel->init[i].c == 0x21) on = true;
+        else if (s_panel->init[i].c == 0x20 && !s_panel->init[i].n) on = false;
+    return on;
+}
 static void rot_apply(void) {
     uint8_t m = panel_madctl() ^ (s_rot180 ? 0xC0 : 0);
     cmd(0x36, &m, 1);
@@ -1506,6 +1527,7 @@ void lcd_set_rotate(bool flipped) {
 bool lcd_rotated(void) { return s_rot180; }
 void lcd_set_invert(bool on) {
     s_invert = on;
+    s_invert_set = true;
     s_rot_dirty = true;
     if (s_task) xTaskNotifyGive(s_task);
 }
@@ -1601,7 +1623,12 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
         if (cmd(in->c, in->p, in->n) != ESP_OK) { lcd_bus_unlock(); ESP_LOGW(TAG, "lcd didn't take its setup"); return; }
         if (in->ms) vTaskDelay(pdMS_TO_TICKS(in->ms));
     }
-    if (s_rot180 || s_invert) rot_apply();   // saved as turned over (or inverted): before the first frame
+    // Orientation and inversion once more after the table, always: an FNK0104S that never answers 77 96 came up white
+    // for black with its table's 0x21 not taking, yet took the same 0x21 sent afterwards (bench 2026-12-10). With
+    // nothing saved, inversion is what the panel's table asks for; a saved `lcd invert` wins.
+    if (!s_invert_set) s_invert = panel_inverts();
+    if (s_rot180) rot_apply();
+    else cmd(s_invert ? 0x21 : 0x20, NULL, 0);
     s_rot_dirty = false;
     s_t0 = now_ms();
     static lcd_frame_t f;

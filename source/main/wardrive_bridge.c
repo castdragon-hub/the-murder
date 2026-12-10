@@ -95,7 +95,7 @@ static const char *TAG = "WardriveESP";
 #define FW_VERSION     "1.7.12"
 // The Murder's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
 // version the phone app compares for updates. Bump this with every Murder release (and tag it vMAJOR.MINOR.PATCH).
-#define MURDER_VERSION "Murder 1.3.0"
+#define MURDER_VERSION "Murder 1.3.1"
 // Shown by `info` and the boot log only. Never part of FW_VERSION: the apps compare versions number by number, so
 // "1.6.6-dev" would read as 1.6.0 and get offered the published firmware as an "update".
 #define FW_TAG         ""
@@ -3940,13 +3940,19 @@ static void cmd_lcd(const char *arg) {
     if (!strncmp(arg, "invert", 6)) {   // `lcd invert on|off`: some CYD batches' panels show their colors inverted
         const char *a = arg + 6;
         while (*a == ' ') a++;
+        if (!strcmp(a, "auto")) {   // forget the saved choice: the panel's own default from the next boot
+            nvs_handle_t h;
+            if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "lcdinv"); nvs_commit(h); nvs_close(h); }
+            send_line("lcd invert auto  ·  reboot to apply");
+            return;
+        }
         if (*a) {
             bool on = !strcmp(a, "on") || !strcmp(a, "1");
             lcd_set_invert(on);
             nvs_handle_t h;
             if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "lcdinv", on); nvs_commit(h); nvs_close(h); }
         }
-        send_line("lcd invert %s  (lcd invert on | off)", lcd_inverted() ? "on" : "off");
+        send_line("lcd invert %s  (lcd invert on | off | auto)", lcd_inverted() ? "on" : "off");
         return;
     }
     if (!strncmp(arg, "rotate", 6)) {   // `lcd rotate 0|180`: the screen turned over (hub mounted the other way up)
