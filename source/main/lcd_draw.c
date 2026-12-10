@@ -274,6 +274,17 @@ static void battery(int pct, int x, int y) {
     text(&font_small, x + 18 - text_w(&font_small, b, 0) / 2, y + 14, b, C_WHITE);
 }
 
+static void seg(int x0, int y0, int x1, int y1, int r, uint16_t c, int a);
+// No battery connected: the board runs on USB. The battery's outline in cyan, a bolt and "USB" in it.
+static void usb_power(int x, int y) {
+    rrect_line(x, y, 36, 18, 4, 1, C_CYAN, 16);
+    rrect(x + 36, y + 5, 3, 8, 1, C_CYAN, 16);
+    seg(x + 9, y + 3, x + 5, y + 10, 2, C_AMBER, 16);   // the bolt
+    seg(x + 5, y + 10, x + 9, y + 9, 2, C_AMBER, 16);
+    seg(x + 9, y + 9, x + 5, y + 16, 2, C_AMBER, 16);
+    text(&font_small, x + 13, y + 14, "USB", C_WHITE);
+}
+
 static void header(const lcd_frame_t *f) {
     vgrad(0, 0, W, 42, C_HEAD0, C_HEAD1);
     if (f->st.head) text_ex(&font_term, 9, 30, "THE MURDER", 1, C_GOLD, C_GOLD, SOLID, 16);   // the hub's own name
@@ -1552,6 +1563,15 @@ static void xl_dots(const lcd_frame_t *f, int cy) {
     }
 }
 
+// The hub's GPS, bottom right of its node pages: green "GPS 14" with a fix, amber "NO FIX" while it looks. No module: nothing.
+static void hub_gps(const lcd_frame_t *f, int baseline) {
+    if (!f->st.gps) return;
+    char t[12];
+    if (f->st.gps_fix) snprintf(t, sizeof(t), "GPS %u", f->st.gps_sats);
+    else strlcpy(t, "NO FIX", sizeof(t));
+    text_r(&font_small, W - 8, baseline, t, f->st.gps_fix ? C_GREEN : C_AMBER);
+}
+
 static void xl_status(const lcd_frame_t *f) {
     const lcd_status_t *st = &f->st;
     bool linked = st->usb || st->ble;
@@ -1720,7 +1740,8 @@ static void xl_info(const lcd_frame_t *f) {
     background();
     header(f);
     xl_title("BOARD", NULL, 0);
-    battery(f->st.batt_pct, W - 52, 60);   // the hub's battery lives here now
+    if (f->st.batt_pct >= 0) battery(f->st.batt_pct, W - 52, 60);   // the hub's battery lives here now
+    else usb_power(W - 52, 60);   // no battery: it runs on USB, say so
     const lcd_status_t *st = &f->st;
     bool linked = st->usb || st->ble;
     char b[40];
@@ -1930,6 +1951,7 @@ static void xl_nodes(const lcd_frame_t *f) {
                  "TAP A CROW FOR ITS DETAILS", C_FAINT);
     }
     xl_dots(f, 471);
+    hub_gps(f, 475);
 }
 
 // ── A crow, full screen: what it's doing, its count, signal, mode, bands, temperature, battery. BACK or RENAME. ──
@@ -2359,6 +2381,7 @@ static void sm_nodes(const lcd_frame_t *f) {
                       &f->st.nodes[first + i]);
     }
     xl_dots(f, 312);
+    hub_gps(f, 316);
 }
 
 static void sm_dt_tile(int x, int y, int w, const char *label, const char *value, uint16_t accent) {

@@ -44,7 +44,7 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_private/panic_internal.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32   // a battery on an ADC pin: the Freenove 4.0, the Grande
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
@@ -342,6 +342,8 @@ static TaskHandle_t s_gps_task = NULL;
 
 static int  on_gap_event(struct ble_gap_event *event, void *arg);
 static void nodes_watch_pause(void);   // the head screen's advert watch lets go of the radio (defined with it below)
+static void nodes_watch_heard(const struct ble_gap_disc_desc *d);   // an advert the BT survey heard: the watch's too
+static bool board_bt_only(void);   // the 4-in-1 screen hub: Bluetooth survey only, its Wi-Fi stays on the WDG watch
 static void nodes_fill(lcd_status_t *st);   // the head screen's copy of the nodes heard (defined with the watch)
 static void cmd_nodename(const char *arg);  // custom names for the head's node cards (defined with the watch)
 static void cn_on_rename(const uint8_t mac[6], const char *nick);   // the hub's rename screen saved a nickname
@@ -734,6 +736,7 @@ static int on_disc_event(struct ble_gap_event *event, void *arg) {
             }
         }
         if (!s_bt_queue || xQueueSend(s_bt_queue, &r, 0) != pdTRUE) s_bt_dropped++;
+        nodes_watch_heard(d);   // the hub's crows are in this survey too: it holds the one scanner while it runs
     } else if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
         s_bt_window_done = true;
     }
@@ -2229,6 +2232,14 @@ static volatile bool s_rebooting = false;
 static void stream_start(void) {
     if (s_rebooting) return;
     if (!board_scans()) { ESP_LOGD(TAG, "head board: scanning disabled"); return; }
+    if (board_bt_only()) {   // whatever the app asked for: the Bluetooth survey, never a Wi-Fi scan
+        if (s_role != ROLE_BT) { s_role = ROLE_BT; send_line("WD:MODE mode=bt"); }
+        if (bt_start()) { s_role_retry = ROLE_WIFI; return; }
+        s_role_retry = host_linked() ? ROLE_BT : ROLE_WIFI;   // the health tick tries it again (it waits on ROLE_WIFI)
+        s_role = ROLE_WIFI;
+        ESP_LOGW(TAG, "bt couldn't start: trying again shortly");
+        return;
+    }
     switch (s_role) {
     case ROLE_BT:
     case ROLE_CAP:
@@ -2269,6 +2280,7 @@ static const char *role_name(scan_role_t role) {
 }
 
 static void set_role(scan_role_t role) {
+    if (board_bt_only()) role = ROLE_BT;
     const char *name = role_name(role);
     if (role != s_role_retry) s_role_retry = ROLE_WIFI;   // asked for something else: stop retrying the old role
     if (role == s_role) {
@@ -2689,7 +2701,8 @@ static bool board_is_hub(void) {
     return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35 ||
            s_board == BOARD_MARAUDER_V6;
 }
-static bool board_scans(void) { return !board_is_hub(); }
+static bool board_bt_only(void) { return s_board == BOARD_MARAUDER_V6; }
+static bool board_scans(void) { return !board_is_hub() || board_bt_only(); }
 static bool board_is_awok(void) { return s_board == BOARD_AWOK_DUAL_C5; }
 static bool board_gps14(void) {   // GPS on GPIO 14 (GhostESP / Marauder configs: GPS_UART_RX_PIN 14)
     return s_board == BOARD_AWOK_DUAL_C5 || s_board == BOARD_MINI_V3 || s_board == BOARD_KOKO_V8;
@@ -3267,6 +3280,8 @@ static bool fnv40_batt_mv(int *mv) {
     return true;
 }
 
+#endif
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
 // A single LiPo cell's charge from its resting voltage (a typical discharge curve).
 static int lipo_pct(int mv) {
     static const int16_t T[][2] = { { 4200, 100 }, { 4150, 95 }, { 4110, 90 }, { 4080, 85 }, { 4020, 80 }, { 3980, 70 },
@@ -3278,7 +3293,57 @@ static int lipo_pct(int mv) {
     return 0;
 }
 #endif
+#if CONFIG_IDF_TARGET_ESP32
+// The ThingPulse Grande's battery (its ePulse Feather): GPIO 35 (ADC1 channel 7) through a 2.2k / 4.7k divider, as
+// ThingPulse's esp32-epulse-feather-testbed reads it. Averaged over 16 samples, in mV at the battery.
+static bool grande_batt_mv(int *mv) {
+    static adc_oneshot_unit_handle_t unit;
+    static adc_cali_handle_t cali;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        adc_oneshot_unit_init_cfg_t uc = { .unit_id = ADC_UNIT_1 };
+        if (adc_oneshot_new_unit(&uc, &unit) != ESP_OK) { unit = NULL; return false; }
+        adc_oneshot_chan_cfg_t cc = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+        if (adc_oneshot_config_channel(unit, ADC_CHANNEL_7, &cc) != ESP_OK) { unit = NULL; return false; }
+        adc_cali_line_fitting_config_t lf = { .unit_id = ADC_UNIT_1, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+        if (adc_cali_create_scheme_line_fitting(&lf, &cali) != ESP_OK) cali = NULL;
+    }
+    if (!unit || !cali) return false;
+    int sum = 0, n = 0;
+    for (int i = 0; i < 16; i++) {
+        int raw, v;
+        if (adc_oneshot_read(unit, ADC_CHANNEL_7, &raw) == ESP_OK && adc_cali_raw_to_voltage(cali, raw, &v) == ESP_OK) {
+            sum += v;
+            n++;
+        }
+    }
+    if (!n) return false;
+    *mv = sum / n * (22 + 47) / 47;
+    return true;
+}
+#endif
 static void battery_read(void) {
+#if CONFIG_IDF_TARGET_ESP32
+    if (s_board == BOARD_TP_GRANDE) {
+        static int avg;
+        int mv = 0;
+        bool had = s_has_batt;
+        // Below 3.0 V there is no battery on the connector: no gauge (the screen shows it's on USB power instead).
+        if (grande_batt_mv(&mv) && mv >= 3000) {
+            avg = avg ? (avg * 3 + mv) / 4 : mv;
+            s_has_batt = true;
+            s_batt_mv = avg;
+            s_batt_pct = lipo_pct(avg);
+        } else {
+            avg = 0;
+            s_has_batt = false;
+            s_batt_pct = -1;
+        }
+        if (s_has_batt != had) send_caps_line();
+        return;
+    }
+#endif
 #if CONFIG_IDF_TARGET_ESP32S3
     int pct = -1, mv = 0;
     bool had = s_has_batt;
@@ -3662,6 +3727,9 @@ static void lcd_fill(lcd_status_t *st) {
     st->sd_log = sdrun_active() && !host_linked();
     st->no_slot = !lcd_sd_slot(NULL, NULL) && !sdrun_mounted();
     st->sd_wait_gps = s_gps_talking && sdrun_mounted() && !host_linked() && !sdrun_active();   // no GPS at all: NOT SAVING
+    st->gps = s_gps_talking;
+    st->gps_fix = gps_fix_now();
+    st->gps_sats = (uint8_t)(s_gps_sats < 0 ? 0 : s_gps_sats > 99 ? 99 : s_gps_sats);
     st->sd_rows = sdrun_rows();
     uint32_t wait_bytes;
     sdrun_pending(&st->sd_waiting, &wait_bytes);
@@ -3862,8 +3930,9 @@ static void board_init(void) {
     }
 #endif
 #if CONFIG_IDF_TARGET_ESP32
-    if (s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35) {   // screen and touch, no battery, no LED
+    if (s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35) {   // screen and touch, no LED
         screen_prefs_load();
+        if (s_board == BOARD_TP_GRANDE) battery_read();   // a LiPo on its battery connector, if one is plugged in
         lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
@@ -5883,6 +5952,8 @@ static void nodes_watch_poke(void) {
     if (ble_gap_disc(s_own_addr_type, BLE_HS_FOREVER, &p, on_nw_disc, NULL) == 0) s_nw_scan = true;
 }
 
+static void nodes_watch_heard(const struct ble_gap_disc_desc *d) { if (nodes_head()) nw_update(d); }
+
 static void nodes_watch_pause(void) {
     if (!s_nw_scan) return;
     s_nw_scan = false;
@@ -6276,6 +6347,7 @@ static void cmd_dash(const char *arg) {
 #else
 static void nodes_watch_poke(void) {}
 static void nodes_watch_pause(void) {}
+static void nodes_watch_heard(const struct ble_gap_disc_desc *d) { (void)d; }
 static void nodes_fill(lcd_status_t *st) { (void)st; }
 static void cn_on_rename(const uint8_t mac[6], const char *nick) { (void)mac; (void)nick; }
 static void nodes_alarm_tick(void) {}
@@ -6557,7 +6629,8 @@ static void health_task(void *arg) {
         heap_check("health 1 s");
         s_heap_min_seen = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
         uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-        if ((s_has_batt || s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40) && now - last_batt >= 30000) { last_batt = now; battery_read(); }   // the I2C gauge only (the S3 3.5: a battery can be plugged in later)
+        if ((s_has_batt || s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE) &&
+            now - last_batt >= 30000) { last_batt = now; battery_read(); }   // the I2C gauge only (the S3 3.5: a battery can be plugged in later)
         nodes_watch_poke();   // the head screen's advert watch, back on the air whenever the scanner is free
         nodes_alarm_tick();
         nodes_log_tick();
