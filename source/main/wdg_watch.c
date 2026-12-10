@@ -33,6 +33,9 @@ typedef struct {
     int8_t   rssi;
     uint32_t frames;          // ESP-NOW frames heard from it
     uint32_t bcast, ucast;    // of those: to everyone (join requests, chunks) / to one board (fleet traffic)
+    uint32_t to_me;           // fleet frames other boards sent to this one
+    uint16_t dst[4];          // the boards it sends to (their MACs' last two bytes): a core talks to every node, a node only to its core
+    uint8_t  n_dst;
     uint32_t last_ms, last_ucast_ms;
     uint16_t last_len;        // its last payload's length
 } wdg_node_t;
@@ -83,6 +86,14 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
         n->rssi = p->rx_ctrl.rssi;
         n->last_ms = t;
         n->last_len = (uint16_t)plen;
+        if (!bcast) {   // who it was sent to
+            for (int i = 0; i < WDG_MAX; i++)
+                if (s_n[i].last_ms && !memcmp(s_n[i].mac, f + 4, 6)) { s_n[i].to_me++; break; }
+            const uint16_t d = (uint16_t)(f[8] << 8 | f[9]);
+            bool known = false;
+            for (int j = 0; j < n->n_dst; j++) if (n->dst[j] == d) { known = true; break; }
+            if (!known && n->n_dst < 4) n->dst[n->n_dst++] = d;
+        }
         if (s_dump_on) {
             wdg_dump_t *d = &s_dump[s_dump_i];
             s_dump_i = (s_dump_i + 1) % DUMP_N;
@@ -113,10 +124,25 @@ bool wdg_watch_start(uint8_t channel) {
 
 uint8_t wdg_watch_channel(void) { return s_ch; }
 
+/// The fleet's core: the board that sends to two or more others (each node talks only to its core). With one node
+/// in the fleet: the one fleet talker that never broadcast (nodes broadcast to ask to join; bench 2026-12-10, the
+/// AWOK core sent 83 frames, every one to a node). -1 = none seen. Under s_mux.
+static int core_index(const wdg_node_t *n) {
+    int best = -1, quiet = -1, n_quiet = 0;
+    for (int i = 0; i < WDG_MAX; i++) {
+        if (!n[i].last_ms) continue;
+        if (n[i].n_dst >= 2 && (best < 0 || n[i].n_dst > n[best].n_dst ||
+                                (n[i].n_dst == n[best].n_dst && n[i].ucast > n[best].ucast))) best = i;
+        if (!n[i].bcast && n[i].ucast >= 3) { quiet = i; n_quiet++; }
+    }
+    return best >= 0 ? best : n_quiet == 1 ? quiet : -1;
+}
+
 int wdg_watch_fill(lcd_node_t *out, int max) {
     const uint32_t t = now_ms();
     int k = 0;
     portENTER_CRITICAL(&s_mux);
+    const int core = core_index(s_n);
     for (int i = 0; i < WDG_MAX && k < max; i++) {
         const wdg_node_t *n = &s_n[i];
         if (!n->last_ms) continue;
@@ -134,6 +160,7 @@ int wdg_watch_fill(lcd_node_t *out, int max) {
         o->age_s = (uint8_t)(age > 250 ? 250 : age);
         if (n->last_ucast_ms && t - n->last_ucast_ms <= WDG_FLEET_MS) o->flags |= LCD_NODE_LINKED;
         if (t - n->last_ms <= WDG_DEAD_MS) o->flags |= LCD_NODE_SCANNING;
+        if (i == core) { o->flags |= LCD_NODE_CORE | LCD_NODE_LINKED; strlcpy(o->name, "CORE", sizeof(o->name)); }
     }
     portEXIT_CRITICAL(&s_mux);
     return k;
@@ -158,14 +185,15 @@ void wdg_watch_report(void (*line)(const char *fmt, ...)) {
     total = s_total; other = s_other; di = s_dump_i; dump = s_dump_on;
     portEXIT_CRITICAL(&s_mux);
     const uint32_t t = now_ms();
+    const int core = core_index(n);
     line("WD:WDG ch=%u frames=%lu not_wdg=%lu dump=%s", s_ch, (unsigned long)total, (unsigned long)other, dump ? "on" : "off");
     for (int i = 0; i < WDG_MAX; i++) {
         if (!n[i].last_ms) continue;
-        line("WD:WDG node=%02X%02X mac=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d frames=%lu bcast=%lu ucast=%lu len=%u age=%lus %s",
+        line("WD:WDG node=%02X%02X mac=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d frames=%lu bcast=%lu ucast=%lu to_it=%lu dsts=%u len=%u age=%lus %s",
              n[i].mac[4], n[i].mac[5], n[i].mac[0], n[i].mac[1], n[i].mac[2], n[i].mac[3], n[i].mac[4], n[i].mac[5],
-             n[i].rssi, (unsigned long)n[i].frames, (unsigned long)n[i].bcast, (unsigned long)n[i].ucast,
+             n[i].rssi, (unsigned long)n[i].frames, (unsigned long)n[i].bcast, (unsigned long)n[i].ucast, (unsigned long)n[i].to_me, n[i].n_dst,
              n[i].last_len, (unsigned long)((t - n[i].last_ms) / 1000),
-             n[i].last_ucast_ms && t - n[i].last_ucast_ms <= WDG_FLEET_MS ? "fleet" : "joining");
+             i == core ? "core" : n[i].last_ucast_ms && t - n[i].last_ucast_ms <= WDG_FLEET_MS ? "fleet" : "joining");
     }
     if (!dump) return;
     for (int j = 0; j < DUMP_N; j++) {

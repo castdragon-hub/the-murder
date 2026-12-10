@@ -1843,6 +1843,11 @@ static uint16_t crow_color(int type) {
     default:        return RGB(132, 140, 152);
     }
 }
+static const char *crow_type_name(int type);
+/// A tile's kind, for the detail pages: a WDG fleet's core says so.
+static const char *node_type_name(const lcd_node_t *n) {
+    return n->type == CROW_WDG && (n->flags & LCD_NODE_CORE) ? "WDG WARS CORE" : crow_type_name(n->type);
+}
 static const char *crow_type_name(int type) {
     static const char *const T[] = { "UNKNOWN", "2.4 GHZ WI-FI", "5 GHZ WI-FI", "DUAL-BAND WI-FI", "MESH", "BLUETOOTH",
                                      "ISS TRACKER", "WDG WARS NODE" };
@@ -1852,7 +1857,7 @@ static const char *crow_type_name(int type) {
 static const char *crow_band(const lcd_node_t *n) {
     if (n->type == CROW_BT) return "BT";
     if (n->type == CROW_ISS) return "ISS";
-    if (n->type == CROW_WDG) return n->flags & LCD_NODE_LINKED ? "FLEET" : "JOINING";
+    if (n->type == CROW_WDG) return n->flags & LCD_NODE_CORE ? "CORE" : n->flags & LCD_NODE_LINKED ? "FLEET" : "JOINING";
     return n->bands == 3 ? "2.4+5G" : n->bands == 2 ? "5 GHZ" : n->bands == 1 ? "2.4 GHZ" : "--";
 }
 // What the count counts, short.
@@ -2015,7 +2020,7 @@ static void xl_detail(const lcd_frame_t *f) {
     // Who it is
     snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
     text(&font_small, 16, 226, b, C_DIM);
-    text_r(&font_small, W - 16, 226, crow_type_name(n->type), c);
+    text_r(&font_small, W - 16, 226, node_type_name(n), c);
     if (n->holder[0]) {
         snprintf(b, sizeof(b), "HELD BY %s", n->holder);
         text(&font_small, 16, 244, b, C_WHITE);
@@ -2126,7 +2131,7 @@ static void xl_rename(const lcd_frame_t *f) {
     char m[24];
     snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
     text(&font_title, (W - text_w(&font_title, m, 1)) / 2, 158, m, C_WHITE);
-    text_ex(&font_title, (W - text_w(&font_title, crow_type_name(n->type), 1)) / 2, 180, crow_type_name(n->type), 1, c,
+    text_ex(&font_title, (W - text_w(&font_title, node_type_name(n), 1)) / 2, 180, node_type_name(n), 1, c,
             c, SOLID, 16);
 
     // The keyboard
@@ -2420,7 +2425,7 @@ static void sm_detail(const lcd_frame_t *f) {
 
     snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
     text(&font_small, 8, 142, b, C_DIM);
-    text_r(&font_small, W - 8, 142, n->type == CROW_DUAL ? "DUAL-BAND" : crow_type_name(n->type), c);
+    text_r(&font_small, W - 8, 142, n->type == CROW_DUAL ? "DUAL-BAND" : node_type_name(n), c);
 
     int tw = (W - 16) / 2, x2 = 6 + tw + 4;
     snprintf(b, sizeof(b), "%d DBM", (int)n->rssi);
@@ -2469,7 +2474,7 @@ static void sm_rename(const lcd_frame_t *f) {
     char m[24];
     snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X", n->mac[5], n->mac[4], n->mac[3], n->mac[2], n->mac[1], n->mac[0]);
     text(&font_small, (W - text_w(&font_small, m, 1)) / 2, 110, m, C_WHITE);
-    text_ex(&font_small, (W - text_w(&font_small, crow_type_name(n->type), 1)) / 2, 126, crow_type_name(n->type), 1, c,
+    text_ex(&font_small, (W - text_w(&font_small, node_type_name(n), 1)) / 2, 126, node_type_name(n), 1, c,
             c, SOLID, 16);
 
     const kb_geo_t g = kb_geo(W);

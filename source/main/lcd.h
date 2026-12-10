@@ -19,6 +19,7 @@
 #define LCD_NODE_GPS      0x08
 #define LCD_NODE_UPDATING 0x10
 #define LCD_NODE_SCREEN   0x20
+#define LCD_NODE_CORE     0x40   // a WDG Wars node that is its fleet's core (the one the nodes send to)
 /// A crow's type, as the Murder colors it (the advert's mode and channel plan). Mesh = the Wi-Fi radar (CSI) mode;
 /// ISS = a Raspberry Pi ISS tracker node (no protocol for it yet, reserved).
 /// WDG = a WDG Wars node (LOCOSP's WDGWMarauderV8 cluster), heard by its ESP-NOW frames, not a WardriveESP advert.

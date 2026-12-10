@@ -5976,6 +5976,9 @@ static uint8_t crow_type_of(const nw_node_t *w, uint8_t bands) {
     }
 }
 
+/// Tile order: a WDG fleet's core, its nodes, then the crows.
+static int tile_rank(const lcd_node_t *n) { return n->type != CROW_WDG ? 2 : n->flags & LCD_NODE_CORE ? 0 : 1; }
+
 /// The screen's copy: every crow heard since boot (dropped ones too, dimmed), stable order (by name).
 static void nodes_fill(lcd_status_t *st) {
     if (!nodes_head()) return;
@@ -6045,8 +6048,8 @@ static void nodes_fill(lcd_status_t *st) {
     for (int i = 1; i < n; i++) {   // WDG nodes first, then by name, so tiles hold still while the radio comes and goes
         lcd_node_t k = tmp[i];
         int j = i;
-        for (; j > 0 && ((tmp[j - 1].type == CROW_WDG) < (k.type == CROW_WDG) ||
-                         ((tmp[j - 1].type == CROW_WDG) == (k.type == CROW_WDG) && strcasecmp(tmp[j - 1].name, k.name) > 0)); j--)
+        for (; j > 0 && (tile_rank(&tmp[j - 1]) > tile_rank(&k) ||
+                         (tile_rank(&tmp[j - 1]) == tile_rank(&k) && strcasecmp(tmp[j - 1].name, k.name) > 0)); j--)
             tmp[j] = tmp[j - 1];
         tmp[j] = k;
     }
