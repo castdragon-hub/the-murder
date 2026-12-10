@@ -1808,7 +1808,8 @@ int lcd_murder_pages(int n, int w) {
 #define CROW_DROP_S 60   // a crow quiet this long shows DROPPED (dimmed)
 static bool node_stale(const lcd_node_t *n) { return n->age_s > CROW_DROP_S; }
 
-// A crow's color is its type: 2.4 GHz yellow, 5 GHz blue, both green, mesh orange, Bluetooth purple, ISS gold.
+// A crow's color is its type: 2.4 GHz yellow, 5 GHz blue, both green, mesh orange, Bluetooth purple, ISS gold,
+// WDG Wars red.
 static uint16_t crow_color(int type) {
     switch (type) {
     case CROW_24:   return RGB(255, 236, 40);
@@ -1817,23 +1818,26 @@ static uint16_t crow_color(int type) {
     case CROW_MESH: return RGB(255, 122, 20);
     case CROW_BT:   return RGB(172, 84, 255);
     case CROW_ISS:  return RGB(255, 214, 64);
+    case CROW_WDG:  return RGB(255, 56, 72);
     default:        return RGB(132, 140, 152);
     }
 }
 static const char *crow_type_name(int type) {
     static const char *const T[] = { "UNKNOWN", "2.4 GHZ WI-FI", "5 GHZ WI-FI", "DUAL-BAND WI-FI", "MESH", "BLUETOOTH",
-                                     "ISS TRACKER" };
-    return type >= 0 && type <= CROW_ISS ? T[type] : T[0];
+                                     "ISS TRACKER", "WDG WARS NODE" };
+    return type >= 0 && type <= CROW_WDG ? T[type] : T[0];
 }
 // The band it's searching, short.
 static const char *crow_band(const lcd_node_t *n) {
     if (n->type == CROW_BT) return "BT";
     if (n->type == CROW_ISS) return "ISS";
+    if (n->type == CROW_WDG) return n->flags & LCD_NODE_LINKED ? "FLEET" : "JOINING";
     return n->bands == 3 ? "2.4+5G" : n->bands == 2 ? "5 GHZ" : n->bands == 1 ? "2.4 GHZ" : "--";
 }
 // What the count counts, short.
 static const char *crow_unit(const lcd_node_t *n) {
     if (n->type == CROW_ISS) return "PKTS";
+    if (n->type == CROW_WDG) return "FRAMES";
     static const char *const U[] = { "APS", "BT DEV", "CAPS", "LINKS" };
     return U[n->mode & 3];
 }
@@ -1844,6 +1848,9 @@ static void upper(char *d, size_t n, const char *s) {
     snprintf(d, n, "%s", s);
     for (char *p = d; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
 }
+
+typedef void (*tile_fn)(int x, int y, int w, int h, const lcd_node_t *n);
+static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n);   // WDG tiles upside down (below)
 
 static void crow_tile(int x, int y, int w, int h, const lcd_node_t *n) {
     bool off = node_stale(n);
@@ -1916,7 +1923,7 @@ static void xl_nodes(const lcd_frame_t *f) {
     } else {
         int first = f->page * 9;
         for (int i = 0; i < 9 && first + i < f->st.n_nodes; i++)
-            crow_tile(MG_X0 + (i % 3) * (MG_W + MG_GAP), MG_Y0 + (i / 3) * (MG_H + MG_GAP), MG_W, MG_H,
+            node_tile(crow_tile, MG_X0 + (i % 3) * (MG_W + MG_GAP), MG_Y0 + (i / 3) * (MG_H + MG_GAP), MG_W, MG_H,
                       &f->st.nodes[first + i]);
         if (f->touch)
             text(&font_small, (W - text_w(&font_small, "TAP A CROW FOR ITS DETAILS", 0)) / 2, 456,
@@ -2296,6 +2303,43 @@ static void sm_tile(int x, int y, int w, int h, const lcd_node_t *n) {
     text_r(&font_small, x + w - 6, y + 78, b, dimc(rc, off));
 }
 
+// A WDG Wars node's tile is drawn turned 180° (the owner's choice: the same tile, upside down, tells the two fleets
+// apart at a glance). The strip being drawn holds rows [s_y0, s_y0 + SH); the turned tile's row r comes from the
+// upright tile's row 2y + h - 1 - r, column 2x + w - 1 - c. So: mirror what's already in the strip (the background
+// the tile sits on, for its rounded corners) into a scratch strip, draw the upright tile there over the mirrored
+// rows, and copy it back mirrored again.
+static uint16_t s_flip_px[LCD_W * LCD_SH];
+static void tile_upside_down(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n) {
+    int ya = y > s_y0 ? y : s_y0, yb = y + h < s_y0 + SH ? y + h : s_y0 + SH;
+    int xa = x > 0 ? x : 0, xb = x + w < W ? x + w : W;
+    if (ya >= yb || xa >= xb) return;
+    uint16_t *out = s_px;
+    const int oy0 = s_y0, sy0 = 2 * y + h - yb;   // the lowest upright row this strip needs
+    for (int r = ya; r < yb; r++) {
+        const int sr = 2 * y + h - 1 - r;
+        for (int c = xa; c < xb; c++) {
+            const int sc = 2 * x + w - 1 - c;
+            if ((unsigned)sc < (unsigned)W) s_flip_px[(sr - sy0) * W + sc] = out[(r - oy0) * W + c];
+        }
+    }
+    s_px = s_flip_px;
+    s_y0 = sy0;
+    draw(x, y, w, h, n);
+    s_px = out;
+    s_y0 = oy0;
+    for (int r = ya; r < yb; r++) {
+        const int sr = 2 * y + h - 1 - r;
+        for (int c = xa; c < xb; c++) {
+            const int sc = 2 * x + w - 1 - c;
+            if ((unsigned)sc < (unsigned)W) out[(r - oy0) * W + c] = s_flip_px[(sr - sy0) * W + sc];
+        }
+    }
+}
+static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n) {
+    if (n->type == CROW_WDG) tile_upside_down(draw, x, y, w, h, n);
+    else draw(x, y, w, h, n);
+}
+
 static void sm_nodes(const lcd_frame_t *f) {
     background();
     // The gold "Murder Status" title bar (five taps on it roost the hub)
@@ -2311,8 +2355,8 @@ static void sm_nodes(const lcd_frame_t *f) {
     } else {
         int first = f->page * 6;
         for (int i = 0; i < 6 && first + i < f->st.n_nodes; i++)
-            sm_tile(SG_X0 + (i % 2) * (SG_W + SG_GAP), SG_Y0 + (i / 2) * (SG_H + SG_GAP), SG_W, SG_H,
-                    &f->st.nodes[first + i]);
+            node_tile(sm_tile, SG_X0 + (i % 2) * (SG_W + SG_GAP), SG_Y0 + (i / 2) * (SG_H + SG_GAP), SG_W, SG_H,
+                      &f->st.nodes[first + i]);
     }
     xl_dots(f, 312);
 }

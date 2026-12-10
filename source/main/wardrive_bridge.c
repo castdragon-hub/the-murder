@@ -77,6 +77,7 @@
 #include "apcount.h"
 #include "sdrun.h"
 #include "hublog.h"
+#include "wdg_watch.h"
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "esp_private/esp_modem_clock.h"
 #include "hal/modem_syscon_ll.h"
@@ -349,6 +350,8 @@ static void head_alarm(const char *label);  // the head's fleet alarm: screen al
 static void nodes_alarm_tick(void);         // once a second: lost / stopped / low battery / hot nodes (with the watch)
 static void nodes_dash_start(void);         // the head's Wi-Fi dashboard (with the watch)
 static void cmd_dash(const char *arg);
+static void cmd_wdg(const char *arg);
+static uint8_t wdg_channel_stored(void);
 static void cmd_alarm(const char *arg);
 static void start_advertising(void);
 static void stream_start(void);
@@ -2638,7 +2641,7 @@ typedef enum { BOARD_NONE = 0, BOARD_CRUMB, BOARD_GHOSTBOARD, BOARD_POLTERGEIST,
                BOARD_BISCUIT_PRO, BOARD_BISCUIT_ULTRA, BOARD_BISCUIT_DUAL, BOARD_KOKO_V8,
                BOARD_MINI_V3, BOARD_AWOK_DUAL_C5, BOARD_WS_C6_LCD147,
                BOARD_WS_C5_LCD147, BOARD_WS_S3_TOUCH35, BOARD_LILYGO_TDISPLAY_C5,
-               BOARD_FREENOVE_S3_40, BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35 } board_t;
+               BOARD_FREENOVE_S3_40, BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35, BOARD_MARAUDER_V6 } board_t;
 typedef struct { const char *id, *name; int led_gpio, pixels; } board_def_t;
 static const board_def_t BOARDS[] = {
     [BOARD_NONE]          = { NULL, "generic", -1, 0 },
@@ -2676,11 +2679,15 @@ static const board_def_t BOARDS[] = {
     // the ESP32 image. A CYD has no chip that tells it apart, so it is never guessed. Its RGB LED isn't a WS2812.
     [BOARD_CYD28]         = { "cyd28", "CYD 2.8 ESP32-2432S028", -1, 0 },
     [BOARD_CYD35]         = { "cyd35", "CYD 3.5 ESP32-3248S035", -1, 0 },
+    // The screen ESP32 of a Marauder 4-in-1 v2 (the Marauder v6.1 layout): its own build (env marauder-v6). A hub that
+    // also watches the WDG Wars fleet's ESP-NOW traffic (wdg_watch) and shows those nodes beside the crows.
+    [BOARD_MARAUDER_V6]   = { "marauder_v6", "Marauder 4-in-1 v6.1 screen", -1, 0 },
 };
 static board_t s_board = BOARD_NONE;
 /// The Freenove 4.0 is the fleet's head screen: it only listens for node adverts and never wardrives itself.
 static bool board_is_hub(void) {
-    return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35;
+    return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35 ||
+           s_board == BOARD_MARAUDER_V6;
 }
 static bool board_scans(void) { return !board_is_hub(); }
 static bool board_is_awok(void) { return s_board == BOARD_AWOK_DUAL_C5; }
@@ -3334,6 +3341,10 @@ static bool board_pin_busy(int gpio) {
         static const int8_t CYD[] = { 2, 12, 13, 14, 15, 21, 25, 27, 32, 33, 36, 39 };
         for (size_t i = 0; i < sizeof(CYD); i++) if (CYD[i] == gpio) return true;
     }
+    if (s_board == BOARD_MARAUDER_V6) {   // screen bus, reset, backlight, touch CS, card CS
+        static const int8_t MV6[] = { 5, 14, 16, 17, 18, 19, 21, 23, 32 };
+        for (size_t i = 0; i < sizeof(MV6); i++) if (MV6[i] == gpio) return true;
+    }
     return gpio < 0;
 }
 
@@ -3425,7 +3436,7 @@ static const board_t PICKABLE[] = {
 #elif CONFIG_IDF_TARGET_ESP32S3
     BOARD_WS_S3_TOUCH35, BOARD_FREENOVE_S3_40,
 #elif CONFIG_IDF_TARGET_ESP32
-    BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35,
+    BOARD_TP_GRANDE, BOARD_CYD28, BOARD_CYD35, BOARD_MARAUDER_V6,
 #endif
     BOARD_NONE,
 };
@@ -3493,6 +3504,7 @@ static bool s_has_fnv40;  // the Freenove 4.0's FT6336 answered on I2C 16/15 and
 #if CONFIG_IDF_TARGET_ESP32
 static bool s_has_tpg;    // the ThingPulse Grande's FT6236 answered on I2C 23/22 (or its ILI9488 its ID read)
 static int s_has_cyd;     // a CYD's panel was opened: 28 or 35 (0 = none)
+static bool s_has_mv6;    // the Marauder 4-in-1's screen was opened (its own build)
 #endif
 
 static board_t board_detect(void) {
@@ -3503,6 +3515,7 @@ static board_t board_detect(void) {
 #if CONFIG_IDF_TARGET_ESP32
     if (s_has_tpg) return BOARD_TP_GRANDE;
     if (s_has_cyd) return s_has_cyd == 35 ? BOARD_CYD35 : BOARD_CYD28;
+    if (s_has_mv6) return BOARD_MARAUDER_V6;
 #endif
 #if CONFIG_IDF_TARGET_ESP32C6
     if (s_is_ghost) return BOARD_GHOSTBOARD;
@@ -3668,7 +3681,7 @@ static void board_caps_set(const board_def_t *b) {
         bool newer = b == &BOARDS[BOARD_WS_C6_LCD147] || b == &BOARDS[BOARD_WS_C5_LCD147] ||
                      b == &BOARDS[BOARD_WS_S3_TOUCH35] || b == &BOARDS[BOARD_LILYGO_TDISPLAY_C5] ||
                      b == &BOARDS[BOARD_FREENOVE_S3_40] || b == &BOARDS[BOARD_TP_GRANDE] ||
-                     b == &BOARDS[BOARD_CYD28] || b == &BOARDS[BOARD_CYD35];
+                     b == &BOARDS[BOARD_CYD28] || b == &BOARDS[BOARD_CYD35] || b == &BOARDS[BOARD_MARAUDER_V6];
         int n = newer ? snprintf(caps, sizeof(caps), "board=generic model=%s board_name=", b->id)
                       : snprintf(caps, sizeof(caps), "board=%s board_name=", b->id);
         int start = n;
@@ -3763,6 +3776,8 @@ static void board_init(void) {
 #if CONFIG_IDF_TARGET_ESP32
 #if defined(MURDER_CYD)   // a CYD build (PlatformIO env cyd28 / cyd35): that board, no probing
     s_has_cyd = lcd_probe_cyd(MURDER_CYD == 35) ? MURDER_CYD : 0;
+#elif defined(MURDER_MV6)   // the Marauder 4-in-1's screen chip (env marauder-v6): that board, no probing
+    s_has_mv6 = lcd_probe_mv6();
 #else
     s_has_tpg = lcd_probe_grande(false);
 #endif
@@ -3854,6 +3869,13 @@ static void board_init(void) {
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);
         if (s_board != BOARD_TP_GRANDE) hub_log_start(b);   // CYD: the card on VSPI (SCK 18, MISO 19, MOSI 23, CS 5)
+    }
+    if (s_board == BOARD_MARAUDER_V6) {   // screen and touch; its card slot stays unused (it upsets the touch on this bus)
+        screen_prefs_load();
+        lcd_start(b->name, MURDER_VERSION, lcd_fill);
+        lcd_set_touch_handler(on_touch);
+        lcd_set_rename_handler(cn_on_rename);
+        lcd_set_stealth(s_led_stealth);
     }
 #endif
     heap_check("boot: after LED start");
@@ -4300,6 +4322,7 @@ static void exec_command(char *p) {
     else if (!strcmp(word, "nodename")) cmd_nodename(rest);
     else if (!strcmp(word, "roost"))    cmd_roost();
     else if (!strcmp(word, "dash"))     cmd_dash(rest);
+    else if (!strcmp(word, "wdg"))      cmd_wdg(rest);
     else if (!strcmp(word, "alarm"))    cmd_alarm(rest);
     else if (!strcmp(word, "hublog"))   send_line("hublog %s  lines %lu  dropped %lu", hublog_ready() ? hublog_file() : "no card",
                                                   (unsigned long)hublog_lines(), (unsigned long)hublog_dropped());
@@ -5470,7 +5493,7 @@ static void ext_build(void) {
     bool screen = s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5 ||
                   s_board == BOARD_POLTERGEIST || s_board == BOARD_WS_C6_LCD147 || s_board == BOARD_WS_C5_LCD147 ||
                   s_board == BOARD_WS_S3_TOUCH35 || s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE ||
-                  s_board == BOARD_CYD28 || s_board == BOARD_CYD35;
+                  s_board == BOARD_CYD28 || s_board == BOARD_CYD35 || s_board == BOARD_MARAUDER_V6;
     uint8_t *b = s_ext + 2;
     memset(b, 0, 6);
     s_ext[0] = EXT_UUID16 & 0xFF; s_ext[1] = EXT_UUID16 >> 8;
@@ -5947,10 +5970,13 @@ static void nodes_fill(lcd_status_t *st) {
             for (size_t j = 0; j < sizeof(EXT_CH); j++)
                 if (EXT_CH[j] == plan[i]) { if (st->cover[j] < 250) st->cover[j]++; break; }
     }
-    for (int i = 1; i < n; i++) {   // by name, so tiles hold still while the radio comes and goes
+    if (s_board == BOARD_MARAUDER_V6) n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);   // the WDG Wars nodes heard
+    for (int i = 1; i < n; i++) {   // WDG nodes first, then by name, so tiles hold still while the radio comes and goes
         lcd_node_t k = tmp[i];
         int j = i;
-        for (; j > 0 && strcasecmp(tmp[j - 1].name, k.name) > 0; j--) tmp[j] = tmp[j - 1];
+        for (; j > 0 && ((tmp[j - 1].type == CROW_WDG) < (k.type == CROW_WDG) ||
+                         ((tmp[j - 1].type == CROW_WDG) == (k.type == CROW_WDG) && strcasecmp(tmp[j - 1].name, k.name) > 0)); j--)
+            tmp[j] = tmp[j - 1];
         tmp[j] = k;
     }
     st->n_nodes = (uint8_t)n;
@@ -6154,7 +6180,7 @@ static void dash_ap_config(void) {
     strlcpy((char *)ap.ap.ssid, DASH_SSID, sizeof(ap.ap.ssid));
     ap.ap.ssid_len = strlen(DASH_SSID);
     strlcpy((char *)ap.ap.password, s_dash_pass, sizeof(ap.ap.password));
-    ap.ap.channel = 6;
+    ap.ap.channel = s_board == BOARD_MARAUDER_V6 ? wdg_channel_stored() : 6;   // the WDG watch's channel: one radio
     ap.ap.max_connection = 4;
     ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
     esp_err_t e = esp_wifi_set_config(WIFI_IF_AP, &ap);
@@ -6189,6 +6215,48 @@ static void nodes_dash_start(void) {
     ESP_LOGI(TAG, "dash: Wi-Fi '%s', http://192.168.4.1", DASH_SSID);
 }
 
+/// The WDG Wars fleet's channel (NVS "wdgch"): 1 unless set, where its nodes ask to join.
+static uint8_t wdg_channel_stored(void) {
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("iosesp", NVS_READONLY, &h) == ESP_OK) { if (nvs_get_u8(h, "wdgch", &v) != ESP_OK) v = 0; nvs_close(h); }
+    return v >= 1 && v <= 13 ? v : 1;
+}
+
+static void wdg_line(const char *fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    send_line("%s", buf);
+}
+
+/// `wdg`: the WDG Wars nodes heard. `wdg dump on|off`: keep their last frames' bytes (shown by `wdg`).
+/// `wdg ch <1-13>`: the fleet's channel (stored; the dashboard's Wi-Fi moves with it).
+static void cmd_wdg(const char *arg) {
+    if (s_board != BOARD_MARAUDER_V6) { send_line("wdg: only the Marauder 4-in-1 screen build watches WDG Wars"); return; }
+    while (*arg == ' ') arg++;
+    if (!strncmp(arg, "dump", 4)) {
+        const char *v = arg + 4;
+        while (*v == ' ') v++;
+        wdg_watch_set_dump(strcmp(v, "off") != 0);
+        send_line("wdg: dump %s", strcmp(v, "off") ? "on" : "off");
+        return;
+    }
+    if (!strncmp(arg, "ch", 2)) {
+        int c = atoi(arg + 2);
+        if (c < 1 || c > 13) { send_line("wdg: ch 1 to 13 (now %u)", wdg_watch_channel()); return; }
+        nvs_handle_t h;
+        if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "wdgch", (uint8_t)c); nvs_commit(h); nvs_close(h); }
+        dash_ap_config();
+        wdg_watch_start((uint8_t)c);
+        send_line("wdg: channel %d (stored)", c);
+        return;
+    }
+    wdg_watch_report(wdg_line);
+}
+
 static void cmd_dash(const char *arg) {
     if (!nodes_head()) { send_line("dash: only the head board"); return; }
     while (*arg == ' ') arg++;
@@ -6214,6 +6282,8 @@ static void nodes_alarm_tick(void) {}
 static void nodes_log_tick(void) {}
 static void nodes_dash_start(void) {}
 static void cmd_dash(const char *arg) { (void)arg; send_line("dash: only the head board"); }
+static void cmd_wdg(const char *arg) { (void)arg; send_line("wdg: only the head board"); }
+static uint8_t wdg_channel_stored(void) { return 1; }
 static void cmd_alarm(const char *arg) { (void)arg; send_line("alarm: only the head board"); }
 static void cmd_nodename(const char *arg) { (void)arg; send_line("nodename: only the head board shows node names"); }
 #endif
@@ -6598,6 +6668,7 @@ void app_main(void) {
     board_init();   // before GPS: a board's own bus (the gauge on 4/5) is off limits to the GPS probe
     wifi_bring_up();
     nodes_dash_start();   // the head only: its own network and the dashboard page
+    if (s_board == BOARD_MARAUDER_V6) wdg_watch_start(wdg_channel_stored());   // listen only: the WDG fleet's ESP-NOW
     heap_check("boot: after Wi-Fi start");
     boot_stage(STAGE_WIFI);
 #if SOC_TEMP_SENSOR_SUPPORTED

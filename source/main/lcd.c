@@ -59,6 +59,10 @@ __attribute__((unused)) static const pins_t PINS_CYD28 = { 12, 13, 14, 15, 2, -1
 // CYD 3.5" (ESP32-3248S035): ST7796 on the same pins. The resistive (R) model's XPT2046 shares the bus on CS 33; the
 // capacitive (C) model has a GT911 on I2C 33 / 32 instead.
 __attribute__((unused)) static const pins_t PINS_CYD35 = { 12, 13, 14, 15, 2, -1, 33, -1 };
+// Marauder v6.1 layout (the 4-in-1's screen ESP32, AWOK 2.4"): ILI9341 on VSPI's pins MISO 19 / MOSI 23 / SCLK 18,
+// CS 17, DC 16, reset 5; the XPT2046 shares the bus on CS 21 (SquachWatch's awok_user_setup.h). The microSD on CS 14
+// shares it too, but stays unused: on this board a card on the bus stops the touch panel answering (SquachWatch).
+__attribute__((unused)) static const pins_t PINS_MV6 = { 19, 23, 18, 17, 16, 5, 21, -1 };
 static const pins_t *s_pins = &PINS_C5;
 #define PIN_MISO     (s_pins->miso)
 #define PIN_MOSI     (s_pins->mosi)
@@ -271,6 +275,10 @@ __attribute__((unused)) static const panel_t TPG = { "320x480 ILI9488", "320x480
                               INIT_ILI9488, sizeof(INIT_ILI9488) / sizeof(INIT_ILI9488[0]), true };
 // CYD 2.8: backlight GPIO 21, high is on. 40 MHz: its panel pins are HSPI's own (IO_MUX), not routed.
 __attribute__((unused)) static const panel_t CYD28 = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 21, false, 40000000,
+                              INIT_ILI9341, sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]), false };
+// Marauder v6.1 (4-in-1 screen chip): backlight GPIO 32, high is on. 26 MHz: SPI2 reaches VSPI's pins through the
+// GPIO matrix, as on the Grande.
+__attribute__((unused)) static const panel_t MV6 = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 32, false, 26666666,
                               INIT_ILI9341, sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]), false };
 // CYD 3.5: backlight GPIO 27, high is on.
 __attribute__((unused)) static const panel_t CYD35 = { "320x480 ST7796", "320x480", 320, 480, 0, 0, 27, false, 40000000,
@@ -1055,6 +1063,49 @@ bool lcd_probe_cyd(bool big) {
         s_tp_read = xpt_read;
         s_touch_ok = true;
     }
+    if (s_touch_ok && xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) s_touch_ok = false;
+    return true;
+#endif
+}
+
+// ── Marauder v6.1 layout (the 4-in-1's screen ESP32): picked by its build (env marauder-v6), like a CYD. The panel's
+// ID is read and logged, then the panel is taken either way; the XPT2046 on the same bus is checked the Koko way. ──
+bool lcd_probe_mv6(void) {
+#if !CONFIG_IDF_TARGET_ESP32
+    return false;
+#else
+    if (s_bus) return s_panel == &MV6;
+    s_pins = &PINS_MV6;
+    gpio_set_direction(PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(PIN_TOUCH_CS, 1);
+    gpio_set_direction(14, GPIO_MODE_OUTPUT);   // the card slot's select: held high so an inserted card stays off the bus
+    gpio_set_level(14, 1);
+    spi_bus_config_t sb = { .mosi_io_num = PIN_MOSI, .miso_io_num = PIN_MISO, .sclk_io_num = PIN_SCLK,
+                            .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = LCD_W * SH * 2 + 16 };
+    if (spi_bus_initialize(HOST, &sb, SPI_DMA_CH_AUTO) != ESP_OK) { s_pins = &PINS_C5; return false; }
+    s_bus = true;
+    gpio_set_direction(PIN_DC, GPIO_MODE_OUTPUT);
+    gpio_set_level(PIN_DC, 1);
+    gpio_set_direction(PIN_RST, GPIO_MODE_OUTPUT);   // this board wires the panel's reset: pulse it
+    gpio_set_level(PIN_RST, 1); esp_rom_delay_us(1000);
+    gpio_set_level(PIN_RST, 0); esp_rom_delay_us(10000);
+    gpio_set_level(PIN_RST, 1); vTaskDelay(pdMS_TO_TICKS(120));
+    uint8_t r4[4] = {0};
+    if (add_device(CLK_READ_HZ, false) == ESP_OK) read_reg(0xD3, r4, 4, false);
+    snprintf(s_probe_note, sizeof(s_probe_note), "mv6: id4 %02x%02x%02x%02x", r4[0], r4[1], r4[2], r4[3]);
+    ESP_LOGI(TAG, "%s", s_probe_note);
+    if (add_device(MV6.hz, false) != ESP_OK) { bus_release(); s_pins = &PINS_C5; return false; }
+    s_panel = &MV6;
+    s_xpt_cal = true;
+    s_tp_any_axis = true;   // axes not mapped on this panel yet: a swipe either way flips the page
+    spi_device_interface_config_t dc = { .clock_speed_hz = 1000000, .mode = 0, .spics_io_num = PIN_TOUCH_CS, .queue_size = 1 };
+    if (spi_bus_add_device(HOST, &dc, &s_xpt) == ESP_OK) {
+        int z1 = xpt_cmd(0xB1), x = xpt_cmd(0xD1);
+        (void)xpt_cmd(0xD0);
+        ESP_LOGI(TAG, "mv6 touch: xpt2046 z1 %d x %d", z1, x);
+        if (z1 < 0 || z1 >= 4000 || x >= 4095) { spi_bus_remove_device(s_xpt); s_xpt = NULL; }
+        else { s_tp_read = xpt_read; s_touch_ok = true; }
+    } else s_xpt = NULL;
     if (s_touch_ok && xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) s_touch_ok = false;
     return true;
 #endif

@@ -21,7 +21,8 @@
 #define LCD_NODE_SCREEN   0x20
 /// A crow's type, as the Murder colors it (the advert's mode and channel plan). Mesh = the Wi-Fi radar (CSI) mode;
 /// ISS = a Raspberry Pi ISS tracker node (no protocol for it yet, reserved).
-typedef enum { CROW_UNKNOWN, CROW_24, CROW_5, CROW_DUAL, CROW_MESH, CROW_BT, CROW_ISS } crow_type_t;
+/// WDG = a WDG Wars node (LOCOSP's WDGWMarauderV8 cluster), heard by its ESP-NOW frames, not a WardriveESP advert.
+typedef enum { CROW_UNKNOWN, CROW_24, CROW_5, CROW_DUAL, CROW_MESH, CROW_BT, CROW_ISS, CROW_WDG } crow_type_t;
 #define CROW_NICK 6      // nickname length on the hub
 typedef struct {
     char    name[13];    // what the card says: the crow's nickname, else the MAC's last 4
@@ -127,6 +128,8 @@ bool lcd_probe_grande(bool stored);
 /// CYD (ESP32 "Cheap Yellow Display"): `big` = the 3.5" ST7796 (320x480), else the 2.8" ILI9341 (240x320). Chosen by
 /// the build, not probed. Opens the panel and starts its touch (XPT2046, or the 3.5 C's GT911).
 bool lcd_probe_cyd(bool big);
+/// The Marauder v6.1 layout (the 4-in-1's screen ESP32, env marauder-v6): ILI9341 + XPT2046 on VSPI's pins. ESP32 only.
+bool lcd_probe_mv6(void);
 /// The S3 3.5's battery through its AXP2101: false when no battery is connected (or on any other board).
 bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
