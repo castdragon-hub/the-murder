@@ -1103,7 +1103,9 @@ bool lcd_probe_mv6(void) {
         int z1 = xpt_cmd(0xB1), x = xpt_cmd(0xD1);
         (void)xpt_cmd(0xD0);
         ESP_LOGI(TAG, "mv6 touch: xpt2046 z1 %d x %d", z1, x);
-        if (z1 < 0 || z1 >= 4000 || x >= 4095) { spi_bus_remove_device(s_xpt); s_xpt = NULL; }
+        // Untouched, this one reads z1 0 and x 4095 (bench 2026-12-10): a working chip, where an empty bus reads 4095 for
+        // both. So only a pressure reading of 4000+ (nothing driving MISO) means no touch panel.
+        if (z1 < 0 || z1 >= 4000) { spi_bus_remove_device(s_xpt); s_xpt = NULL; }
         else { s_tp_read = xpt_read; s_touch_ok = true; }
     } else s_xpt = NULL;
     if (s_touch_ok && xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) s_touch_ok = false;
