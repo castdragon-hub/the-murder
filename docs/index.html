@@ -102,7 +102,7 @@
     <div class="skull">&#128128;</div>
     <h1>THE MURDER</h1>
     <div class="tag">Hub firmware flasher</div>
-    <div class="ver">v1.3.1</div>
+    <div class="ver">v1.4.0</div>
   </header>
 
   <div class="panel">
@@ -127,6 +127,11 @@
         <div class="name">CYD 3.5&quot; (ESP32-3248S035)</div>
         <div class="chip">ESP32 &middot; 320&times;480 ST7796</div>
         <div class="note">"Cheap Yellow Display". Resistive (R) or capacitive (C) model.</div>
+      </label>
+      <label class="board"><input type="radio" name="board" value="mv6">
+        <div class="name">Marauder 4-in-1 v2 (screen chip)</div>
+        <div class="chip">ESP32 &middot; 240&times;320 ILI9341</div>
+        <div class="note">Hub plus a listen-only WDG Wars fleet watch: node tiles with temperature. Its auto-reset doesn't work: hold BOOT, tap RST, then connect.</div>
       </label>
     </div>
   </div>
@@ -164,7 +169,7 @@
     <p class="warn">
       A full install replaces everything and resets saved settings (crow nicknames, the dashboard
       password). Update writes only the app at <code>0x20000</code>, so the hub keeps them; use it on
-      a board that already runs The Murder. The Grande and both CYDs are all plain ESP32 chips, so
+      a board that already runs The Murder. The Grande, both CYDs and the 4-in-1 are all plain ESP32 chips, so
       the installer can't tell them apart: pick the right board above.
     </p>
     <p class="warn">

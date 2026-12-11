@@ -25,8 +25,18 @@ static const char *TAG = "wdg";
 #define WDG_MAX     LCD_NODES_MAX
 #define WDG_DEAD_MS 90000   // like a crow: quiet this long, it's dropped (kept, dimmed)
 #define WDG_FLEET_MS 30000  // a unicast frame this recent: it's talking inside a fleet, not just asking to join
+#define WDG_TEMP_MS 60000   // a temperature older than this is shown as unknown
 #define DUMP_N      12
-#define DUMP_BYTES  40
+#define DUMP_BYTES  48      // whole 45-byte status beacon (type 06)
+
+// The node's status beacon, read from the node firmware v42 (WDGNODEFW:0042): every ~8 s each node switches to the
+// control channel and broadcasts 45 bytes: "WDG1", type 06, its MAC (5-10), ... firmware version (31) ... chip
+// temperature in °C as a signed byte (40, -128 = no reading), then 4 bytes signed with the fleet key (41-44), which
+// we can't check without the key; the other fields are checked instead.
+#define WDG_ST_LEN  45
+#define WDG_ST_TYPE 0x06
+#define WDG_ST_FW   31
+#define WDG_ST_TEMP 40
 
 typedef struct {
     uint8_t  mac[6];          // transmitter (addr2), as on the air
@@ -38,6 +48,9 @@ typedef struct {
     uint8_t  n_dst;
     uint32_t last_ms, last_ucast_ms;
     uint16_t last_len;        // its last payload's length
+    int8_t   temp;            // °C from its status beacon, -128 = none yet
+    uint8_t  fw;              // node firmware version from the beacon, 0 = none yet
+    uint32_t temp_ms;
 } wdg_node_t;
 
 typedef struct { uint8_t src[6]; bool bcast; int8_t rssi; uint16_t len; uint8_t b[DUMP_BYTES]; uint32_t ms; } wdg_dump_t;
@@ -80,8 +93,13 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
             if (!s_n[i].last_ms) { if (old->last_ms) old = &s_n[i]; }
             else if (old->last_ms && s_n[i].last_ms < old->last_ms) old = &s_n[i];
         }
-        if (!n) { n = old; memset(n, 0, sizeof(*n)); memcpy(n->mac, src, 6); }
+        if (!n) { n = old; memset(n, 0, sizeof(*n)); memcpy(n->mac, src, 6); n->temp = -128; }
         n->frames++;
+        if (bcast && plen == WDG_ST_LEN && !memcmp(pl, "WDG1", 4) && pl[4] == WDG_ST_TYPE && !memcmp(pl + 5, src, 6)) {
+            const int8_t c = (int8_t)pl[WDG_ST_TEMP];
+            if (c > -40 && c < 125) { n->temp = c; n->temp_ms = t; }
+            n->fw = pl[WDG_ST_FW];
+        }
         if (bcast) n->bcast++; else { n->ucast++; n->last_ucast_ms = t; }
         n->rssi = p->rx_ctrl.rssi;
         n->last_ms = t;
@@ -153,7 +171,7 @@ int wdg_watch_fill(lcd_node_t *out, int max) {
         for (int j = 0; j < 6; j++) o->mac[j] = n->mac[5 - j];   // stored like a BLE address (the screen reverses it)
         o->type = CROW_WDG;
         o->batt = 0xFF;
-        o->temp = -128;
+        o->temp = n->temp_ms && t - n->temp_ms <= WDG_TEMP_MS ? n->temp : -128;
         o->rssi = n->rssi;
         o->count = n->frames > 65535 ? 65535 : (uint16_t)n->frames;
         uint32_t age = (t - n->last_ms) / 1000;
@@ -189,10 +207,12 @@ void wdg_watch_report(void (*line)(const char *fmt, ...)) {
     line("WD:WDG ch=%u frames=%lu not_wdg=%lu dump=%s", s_ch, (unsigned long)total, (unsigned long)other, dump ? "on" : "off");
     for (int i = 0; i < WDG_MAX; i++) {
         if (!n[i].last_ms) continue;
-        line("WD:WDG node=%02X%02X mac=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d frames=%lu bcast=%lu ucast=%lu to_it=%lu dsts=%u len=%u age=%lus %s",
+        char tc[24] = "";
+        if (n[i].temp_ms) snprintf(tc, sizeof(tc), " temp=%dC/%lus", n[i].temp, (unsigned long)((t - n[i].temp_ms) / 1000));
+        line("WD:WDG node=%02X%02X mac=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d frames=%lu bcast=%lu ucast=%lu to_it=%lu dsts=%u len=%u age=%lus fw=%u%s %s",
              n[i].mac[4], n[i].mac[5], n[i].mac[0], n[i].mac[1], n[i].mac[2], n[i].mac[3], n[i].mac[4], n[i].mac[5],
              n[i].rssi, (unsigned long)n[i].frames, (unsigned long)n[i].bcast, (unsigned long)n[i].ucast, (unsigned long)n[i].to_me, n[i].n_dst,
-             n[i].last_len, (unsigned long)((t - n[i].last_ms) / 1000),
+             n[i].last_len, (unsigned long)((t - n[i].last_ms) / 1000), n[i].fw, tc,
              i == core ? "core" : n[i].last_ucast_ms && t - n[i].last_ucast_ms <= WDG_FLEET_MS ? "fleet" : "joining");
     }
     if (!dump) return;

@@ -1876,7 +1876,7 @@ static void upper(char *d, size_t n, const char *s) {
 }
 
 typedef void (*tile_fn)(int x, int y, int w, int h, const lcd_node_t *n);
-static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n);   // WDG tiles upside down (below)
+static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n);
 
 static void crow_tile(int x, int y, int w, int h, const lcd_node_t *n) {
     bool off = node_stale(n);
@@ -2330,42 +2330,7 @@ static void sm_tile(int x, int y, int w, int h, const lcd_node_t *n) {
     text_r(&font_small, x + w - 6, y + 78, b, dimc(rc, off));
 }
 
-// A WDG Wars node's tile is drawn turned 180° (the owner's choice: the same tile, upside down, tells the two fleets
-// apart at a glance). The strip being drawn holds rows [s_y0, s_y0 + SH); the turned tile's row r comes from the
-// upright tile's row 2y + h - 1 - r, column 2x + w - 1 - c. So: mirror what's already in the strip (the background
-// the tile sits on, for its rounded corners) into a scratch strip, draw the upright tile there over the mirrored
-// rows, and copy it back mirrored again.
-static uint16_t s_flip_px[LCD_W * LCD_SH];
-static void tile_upside_down(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n) {
-    int ya = y > s_y0 ? y : s_y0, yb = y + h < s_y0 + SH ? y + h : s_y0 + SH;
-    int xa = x > 0 ? x : 0, xb = x + w < W ? x + w : W;
-    if (ya >= yb || xa >= xb) return;
-    uint16_t *out = s_px;
-    const int oy0 = s_y0, sy0 = 2 * y + h - yb;   // the lowest upright row this strip needs
-    for (int r = ya; r < yb; r++) {
-        const int sr = 2 * y + h - 1 - r;
-        for (int c = xa; c < xb; c++) {
-            const int sc = 2 * x + w - 1 - c;
-            if ((unsigned)sc < (unsigned)W) s_flip_px[(sr - sy0) * W + sc] = out[(r - oy0) * W + c];
-        }
-    }
-    s_px = s_flip_px;
-    s_y0 = sy0;
-    draw(x, y, w, h, n);
-    s_px = out;
-    s_y0 = oy0;
-    for (int r = ya; r < yb; r++) {
-        const int sr = 2 * y + h - 1 - r;
-        for (int c = xa; c < xb; c++) {
-            const int sc = 2 * x + w - 1 - c;
-            if ((unsigned)sc < (unsigned)W) out[(r - oy0) * W + c] = s_flip_px[(sr - sy0) * W + sc];
-        }
-    }
-}
-static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n) {
-    if (n->type == CROW_WDG) tile_upside_down(draw, x, y, w, h, n);
-    else draw(x, y, w, h, n);
-}
+static void node_tile(tile_fn draw, int x, int y, int w, int h, const lcd_node_t *n) { draw(x, y, w, h, n); }
 
 static void sm_nodes(const lcd_frame_t *f) {
     background();
