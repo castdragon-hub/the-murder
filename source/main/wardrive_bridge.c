@@ -2702,6 +2702,8 @@ static bool board_is_hub(void) {
            s_board == BOARD_MARAUDER_V6;
 }
 static bool board_bt_only(void) { return s_board == BOARD_MARAUDER_V6; }
+/// Every hub watches the WDG Wars fleet (listen only): hubs never Wi-Fi scan, so the radio is free to sit on the fleet's channel.
+static bool board_watches_wdg(void) { return board_is_hub(); }
 static bool board_scans(void) { return !board_is_hub() || board_bt_only(); }
 static bool board_is_awok(void) { return s_board == BOARD_AWOK_DUAL_C5; }
 static bool board_gps14(void) {   // GPS on GPIO 14 (GhostESP / Marauder configs: GPS_UART_RX_PIN 14)
@@ -6044,7 +6046,7 @@ static void nodes_fill(lcd_status_t *st) {
             for (size_t j = 0; j < sizeof(EXT_CH); j++)
                 if (EXT_CH[j] == plan[i]) { if (st->cover[j] < 250) st->cover[j]++; break; }
     }
-    if (s_board == BOARD_MARAUDER_V6) n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);   // the WDG Wars nodes heard
+    if (board_watches_wdg()) n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);   // the WDG Wars nodes heard
     for (int i = 1; i < n; i++) {   // WDG nodes first, then by name, so tiles hold still while the radio comes and goes
         lcd_node_t k = tmp[i];
         int j = i;
@@ -6254,7 +6256,7 @@ static void dash_ap_config(void) {
     strlcpy((char *)ap.ap.ssid, DASH_SSID, sizeof(ap.ap.ssid));
     ap.ap.ssid_len = strlen(DASH_SSID);
     strlcpy((char *)ap.ap.password, s_dash_pass, sizeof(ap.ap.password));
-    ap.ap.channel = s_board == BOARD_MARAUDER_V6 ? wdg_channel_stored() : 6;   // the WDG watch's channel: one radio
+    ap.ap.channel = board_watches_wdg() ? wdg_channel_stored() : 6;   // the WDG watch's channel: one radio
     ap.ap.max_connection = 4;
     ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
     esp_err_t e = esp_wifi_set_config(WIFI_IF_AP, &ap);
@@ -6309,7 +6311,7 @@ static void wdg_line(const char *fmt, ...) {
 /// `wdg`: the WDG Wars nodes heard. `wdg dump on|off`: keep their last frames' bytes (shown by `wdg`).
 /// `wdg ch <1-13>`: the fleet's channel (stored; the dashboard's Wi-Fi moves with it).
 static void cmd_wdg(const char *arg) {
-    if (s_board != BOARD_MARAUDER_V6) { send_line("wdg: only the Marauder 4-in-1 screen build watches WDG Wars"); return; }
+    if (!board_watches_wdg()) { send_line("wdg: only a hub watches WDG Wars"); return; }
     while (*arg == ' ') arg++;
     if (!strncmp(arg, "dump", 4)) {
         const char *v = arg + 4;
@@ -6744,7 +6746,7 @@ void app_main(void) {
     board_init();   // before GPS: a board's own bus (the gauge on 4/5) is off limits to the GPS probe
     wifi_bring_up();
     nodes_dash_start();   // the head only: its own network and the dashboard page
-    if (s_board == BOARD_MARAUDER_V6) wdg_watch_start(wdg_channel_stored());   // listen only: the WDG fleet's ESP-NOW
+    if (board_watches_wdg()) wdg_watch_start(wdg_channel_stored());   // listen only: the WDG fleet's ESP-NOW
     heap_check("boot: after Wi-Fi start");
     boot_stage(STAGE_WIFI);
 #if SOC_TEMP_SENSOR_SUPPORTED
