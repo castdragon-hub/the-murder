@@ -1,4 +1,4 @@
-// The Murder — the hub's master log on its microSD card: every crow's joins, drops and finds, one text line each.
+// MurderNet — the hub's master log on its microSD card: every crow's joins, drops and finds, one text line each.
 // Freenove 4.0: the card on SDMMC (1-bit). CYD 2.8 / 3.5: the card on an SPI bus of its own. Other boards, or no card:
 // nothing here runs. A card put in later is found within a minute. Format the card FAT32.
 // SPDX-License-Identifier: MIT

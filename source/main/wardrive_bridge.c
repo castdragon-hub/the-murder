@@ -94,9 +94,9 @@
 static const char *TAG = "WardriveESP";
 
 #define FW_VERSION     "1.7.12"
-// The Murder's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
+// MurderNet's own release, shown on the hub screens (splash, info). FW_VERSION above stays the WardriveESP
 // version the phone app compares for updates. Bump this with every Murder release (and tag it vMAJOR.MINOR.PATCH).
-#define MURDER_VERSION "Murder 1.4.0"
+#define MURDER_VERSION "MurderNet 1.4.0"
 // Shown by `info` and the boot log only. Never part of FW_VERSION: the apps compare versions number by number, so
 // "1.6.6-dev" would read as 1.6.0 and get offered the published firmware as an "update".
 #define FW_TAG         ""
@@ -5717,7 +5717,7 @@ static const char *nn_find(const uint8_t tail[2]) {   // caller holds s_nw_mux (
     return NULL;
 }
 
-// The Murder's nicknames: up to 6 characters, keyed by the crow's full BLE address (NVS blob "crownames"), so a
+// MurderNet's nicknames: up to 6 characters, keyed by the crow's full BLE address (NVS blob "crownames"), so a
 // crow keeps its name when it drops off and comes back. A tap on a crow renames it; `nodename` does it from a console.
 #define CN_MAX 32
 typedef struct { uint8_t mac[6]; char nick[CROW_NICK + 1]; } cn_entry_t;
@@ -6192,14 +6192,14 @@ static void cmd_alarm(const char *arg) {
 
 static const char DASH_PAGE[] =
     "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
-    "<title>The Murder</title><style>\n"
+    "<title>MurderNet</title><style>\n"
     "body{margin:0;background:#08121f;color:#dfe8f0;font:15px system-ui,sans-serif;padding:14px}\n"
     "h1{margin:0 0 4px;font-size:22px;color:#00e5ff;letter-spacing:2px}#st{color:#7f8fa0;font-size:13px;margin-bottom:12px}\n"
     "#g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}\n"
     ".c{background:#101d2e;border:3px solid #555;border-radius:12px;padding:10px;text-align:center}\n"
     ".n{font-weight:700;letter-spacing:1px}.k{font-size:40px;font-weight:800;margin:4px 0}.u{font-size:12px;font-weight:700}\n"
     ".s{font-size:12px;color:#9aa8b6;margin-top:6px}.lost{opacity:.45}\n"
-    "</style></head><body><h1>THE MURDER</h1><div id=\"st\">connecting...</div><div id=\"g\"></div><script>\n"
+    "</style></head><body><h1>MURDERNET</h1><div id=\"st\">connecting...</div><div id=\"g\"></div><script>\n"
     "const B=[\"NODE\",\"CRUMB\",\"GHOST BOARD\",\"POLTERGEIST\",\"BISCUIT PRO\",\"BISCUIT ULTRA\",\"BISCUIT\",\"KOKO V8\",\"MINI V3\",\"AWOK C5\",\"WS C6 1.47\",\"WS C5 1.47\",\"WS S3 3.5\",\"T-DISPLAY C5\",\"FREENOVE 4.0\"];\n"
     "const U=[\"APS\",\"BT\",\"CAPS\",\"CSI\"];\n"
     "function col(n){if(n.age>60||!(n.flags&2))return\"#556\";switch(n.mode&3){case 1:return\"#5692ff\";case 2:return\"#ff3b30\";case 3:return\"#ff2ed6\"}\n"

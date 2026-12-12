@@ -322,6 +322,10 @@ static volatile uint32_t s_roost_tap_ms;   // the last of them
 static volatile uint32_t s_roost_at;   // the head's roost began (ms), 0 = not roosting
 static volatile bool s_head;         // the last frame was the head's (node grid on page 0, theme tap on page 2)
 static volatile uint8_t s_head_nodes;
+#define SAVER_IDLE_MS 60000u
+static volatile uint32_t s_input_ms;  // head: the last touch (or alert): the MurderNet screensaver starts 1 min after it
+static volatile bool s_saver_on;      // head: the screensaver is showing
+static volatile bool s_saver_tap;     // head: the touch now down woke the screensaver: its release does nothing else
 static bool s_tp_flip_x, s_tp_flip_y;
 static volatile bool s_rot180, s_rot_dirty;   // hub screens turned 180 degrees; dirty = the panel hasn't been told yet
 static volatile bool s_invert;       // colors inverted (0x21): some CYD batches' panels need it
@@ -736,6 +740,8 @@ static void touch_task(void *arg) {
         if (r == 1) {
             x = px;
             y = py;
+            if (!down && s_saver_on) { s_saver_tap = true; if (s_task) xTaskNotifyGive(s_task); }
+            s_input_ms = now;
             if (!down) { down = true; held = false; x0 = x; y0 = y; t0 = now; }
             int mx = x - x0, my = y - y0;
             // The head: hold 5 s to go dark (roost is five taps on the title bar). Other boards: 1.2 s.
@@ -749,7 +755,8 @@ static void touch_task(void *arg) {
         }
         if (!down) continue;
         down = false;
-        if (held || s_stealth) continue;   // dark: only a long press does anything
+        if (held || s_stealth) { s_saver_tap = false; continue; }   // dark: only a long press does anything
+        if (s_saver_tap) { s_saver_tap = false; continue; }          // the tap that woke the screensaver
         int dx = x - x0, dy = y - y0, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
         bool alerting = (int32_t)(s_alert_until - now) > 0;
         if (s_tp_any_axis && ady > adx) { dx = dy; int t = adx; adx = ady; ady = t; }
@@ -1511,6 +1518,12 @@ static void gather(lcd_frame_t *f, uint32_t now) {
     f->roost_tap = s_roost_taps;
     f->rot180 = s_rot180;
     f->roost = s_roost_at != 0;
+    // The MurderNet screensaver: the hub, 1 min untouched, nothing else to show. Alerts, updates and roosting outrank it.
+    bool saver = f->st.head && s_touch_ok && now - s_input_ms >= SAVER_IDLE_MS && now - s_t0 >= 5000 && !f->alerting &&
+                 !f->st.ota && !f->roost && !f->iss && s_zoom < 0 && !s_roost_taps;
+    if (s_saver_on && !saver) { s_page = 0; f->page = 0; }   // woken: back to the grid
+    s_saver_on = saver;
+    f->saver = saver;
 }
 
 // Marauder Mini v3 pin 5 (lcd_set_mini_pin5). The Mini v3 MK lights a solid white screen with pin 5 as a PWM backlight
@@ -1723,6 +1736,7 @@ void lcd_alert(const char *label, uint32_t ms, bool soft, uint32_t rgb, bool pol
     s_alert_police = police;
     s_alert_since = now;
     s_alert_until = now + ms;
+    s_input_ms = now;   // an alert wakes the screensaver; after it, the grid shows
 }
 
 void lcd_set_stealth(bool on) { s_stealth = on; }

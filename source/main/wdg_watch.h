@@ -1,4 +1,4 @@
-// The Murder — WDG Wars node watch: listen-only, the WDG Wars cluster's ESP-NOW frames (LOCOSP's WDGWMarauderV8).
+// MurderNet — WDG Wars node watch: listen-only, the WDG Wars cluster's ESP-NOW frames (LOCOSP's WDGWMarauderV8).
 // SPDX-License-Identifier: MIT
 #pragma once
 

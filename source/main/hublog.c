@@ -1,4 +1,4 @@
-// The Murder — the hub's master log on its microSD card. See hublog.h.
+// MurderNet — the hub's master log on its microSD card. See hublog.h.
 // SPDX-License-Identifier: MIT
 
 #include <stdarg.h>
@@ -58,7 +58,7 @@ static QueueHandle_t s_q;
 static volatile bool s_ready;
 static FILE *s_f;
 static char s_path[40];
-static char s_header[120] = "The Murder hub";
+static char s_header[120] = "MurderNet hub";
 static volatile uint32_t s_lines, s_dropped;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }

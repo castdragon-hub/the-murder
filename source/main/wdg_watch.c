@@ -1,4 +1,4 @@
-// The Murder — WDG Wars node watch. See wdg_watch.h.
+// MurderNet — WDG Wars node watch. See wdg_watch.h.
 //
 // WDG Wars nodes (LOCOSP's WDGWMarauderV8 cluster) talk to their core over ESP-NOW. Their README: frames are signed
 // with the fleet key but NOT encrypted (ESP-NOW encrypts six peers at most, a fleet holds twenty), and broadcasts
@@ -83,7 +83,7 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
     const uint32_t t = now_ms();
     portENTER_CRITICAL_ISR(&s_mux);
     s_total++;
-    // The Murder's own Wi-Fi radar sends ESP-NOW too ("WDCSI" in its body): not a WDG node.
+    // MurderNet's own Wi-Fi radar sends ESP-NOW too ("WDCSI" in its body): not a WDG node.
     bool ours = plen >= 5 && !memcmp(pl, "WDCSI", 5);
     if (ours) s_other++;
     else {

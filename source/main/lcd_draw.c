@@ -287,7 +287,7 @@ static void usb_power(int x, int y) {
 
 static void header(const lcd_frame_t *f) {
     vgrad(0, 0, W, 42, C_HEAD0, C_HEAD1);
-    if (f->st.head) text_ex(&font_term, 9, 30, "THE MURDER", 1, C_GOLD, C_GOLD, SOLID, 16);   // the hub's own name
+    if (f->st.head) text_ex(&font_term, 9, 30, "MURDERNET", 1, C_GOLD, C_GOLD, SOLID, 16);   // the hub's own name
     else {
         text_ex(&font_head, 9, 29, "WARDRIVE", 0, C_CYAN, C_MAG, HORIZ, 16);
         esp_pill(9 + text_w(&font_head, "WARDRIVE", 0) + 6, 11);
@@ -1944,8 +1944,8 @@ static void xl_nodes(const lcd_frame_t *f) {
     if (!f->st.n_nodes) {
         const int cy = 250;
         text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, cy + 70, "LISTENING FOR CROWS", C_DIM);
-        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS THE MURDER AS IT IS HEARD", 0)) / 2, cy + 92,
-             "EVERY CROW JOINS THE MURDER AS IT IS HEARD", C_FAINT);
+        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS MURDERNET AS IT IS HEARD", 0)) / 2, cy + 92,
+             "EVERY CROW JOINS MURDERNET AS IT IS HEARD", C_FAINT);
     } else {
         int first = f->page * 9;
         for (int i = 0; i < 9 && first + i < f->st.n_nodes; i++)
@@ -2341,8 +2341,8 @@ static void sm_nodes(const lcd_frame_t *f) {
     text_ex(&font_title, (W - tw) / 2, 25, "MURDER STATUS", 2, C_GOLD, C_GOLD, SOLID, 11);
     if (!f->st.n_nodes) {
         text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, 160, "LISTENING FOR CROWS", C_DIM);
-        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS THE MURDER", 0)) / 2, 182,
-             "EVERY CROW JOINS THE MURDER", C_FAINT);
+        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS MURDERNET", 0)) / 2, 182,
+             "EVERY CROW JOINS MURDERNET", C_FAINT);
         text(&font_small, (W - text_w(&font_small, "AS IT IS HEARD", 0)) / 2, 198, "AS IT IS HEARD", C_FAINT);
     } else {
         int first = f->page * 6;
@@ -2596,7 +2596,8 @@ static inline uint16_t crow_ghost(uint16_t c) {
 }
 
 // `t` ms into the sweep, one turn every `period` ms; `lvl` 0-256 dims the whole scene (256 = full).
-static void crow_scene(uint32_t t, uint32_t period, int lvl) {
+// `sx, sy`: where the radar is centered (-1: on the crow, or mid-screen without him).
+static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy) {
     static const uint8_t RING[8] = { 255, 210, 140, 80, 40, 18, 8, 0 };   // an echo ring's cross-section, by px
     crow_tabs();
     background();
@@ -2609,7 +2610,7 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
     const bool art = false;
     const int side0 = W;
 #endif
-    const int scx = art ? CROW_SCX : W / 2, scy = art ? CROW_SCY : H / 2;
+    const int scx = sx >= 0 ? sx : art ? CROW_SCX : W / 2, scy = sy >= 0 ? sy : art ? CROW_SCY : H / 2;
     for (int y = s_y0; y < s_y0 + SH && y < H; y++) {
         uint16_t *row = &s_px[(y - s_y0) * W];
         int dy = y - scy;
@@ -2664,15 +2665,63 @@ static void crow_scene(uint32_t t, uint32_t period, int lvl) {
 }
 #endif
 
+#if HAVE_HUB
+static void crow_scene(uint32_t t, uint32_t period, int lvl) { crow_scene_at(t, period, lvl, -1, -1); }
+
+// ── The MurderNet screensaver (the hub, 1 min untouched): the crow Scope's radar spreading from the crow's eye, behind
+// him, a red glow breathing in the socket, the name under him. 320x480 draws the art as on the splash; 240x320 scales it.
+#define SAVER_EYE_X 165   // the eye socket's centre in the art's own pixels
+#define SAVER_EYE_Y 100
+static void murdernet_saver(const lcd_frame_t *f) {
+    const bool big = W == 320 && H == 480;
+    int ex = W / 2, ey = H / 2 - 20, er = W / 14;
+#if HAVE_CROW
+    const int k = 230;   // 240x320: the art at 0.9 (8.8 fixed point)
+    const int dw = CROW_W * k >> 8, dh = CROW_H * k >> 8, ox = (W - dw) / 2, oy = (H - dh) / 2 - 20;
+    if (big) { ex = CROW_X + SAVER_EYE_X; ey = CROW_Y + SAVER_EYE_Y; er = 20; }
+    else { ex = ox + (SAVER_EYE_X * k >> 8); ey = oy + (SAVER_EYE_Y * k >> 8); er = 18; }
+#endif
+    crow_scene_at(f->now, 4000, 256, ex, ey);   // on 320x480 the crow comes with it, over the radar
+#if HAVE_CROW
+    if (!big) {   // the radar alone came at this size: lay the crow over it, scaled
+        for (int y = s_y0 > oy ? s_y0 : oy; y < s_y0 + SH && y < oy + dh && y < H; y++) {
+            int ay = (y - oy) * 256 / k;
+            if (ay >= CROW_H) break;
+            uint16_t *row = &s_px[(y - s_y0) * W];
+            for (int x = ox > 0 ? ox : 0; x < ox + dw && x < W; x++) {
+                int ax = (x - ox) * 256 / k;
+                if (ax >= CROW_W) break;
+                int al = crow_alpha[ay * CROW_W + ax];
+                if (al) row[x] = sw(over565(sw(row[x]), crow_rgb[ay * CROW_W + ax], al));
+            }
+        }
+    }
+#endif
+    // The eye: red glow breathing (2.5 s), a hot centre.
+    int ph = (int)(f->now % 2500u), tri = ph < 1250 ? ph * 16 / 1250 : (2500 - ph) * 16 / 1250;   // 0..16..0
+    circle(ex, ey, er, 0, C_RED, 2 + tri / 4);
+    circle(ex, ey, er * 6 / 10, 0, C_RED, 5 + tri / 2);
+    circle(ex, ey, er * 3 / 10, 0, RGB(255, 120, 110), 10 + tri / 3);
+    circle(ex, ey, er / 8 + 1, 0, C_WHITE, 16);
+    const lcd_font_t *lf = &font_term;
+    const int sp = big ? 4 : 1, base = big ? H - 54 : H - 22;
+    int hw = text_w(lf, "MURDERNET", sp);
+    glow(lf, (W - hw) / 2, base, "MURDERNET", C_RED, 2);
+    text_ex(lf, (W - hw) / 2, base, "MURDERNET", sp, C_GOLD, C_GOLD, SOLID, 16);
+}
+#else
+static void murdernet_saver(const lcd_frame_t *f) { (void)f; }
+#endif
+
 static void xl_splash(const lcd_frame_t *f) {
 #if HAVE_HUB
     if (f->st.head) {   // the hub: the crow Scope (or a plain radar), then the name under it
         crow_scene(f->now - f->t0, 3000, 256);
         const lcd_font_t *lf = &font_term;   // font_logo has capitals A-W only
         const int sp = W < 300 ? 1 : 4;
-        int hw = text_w(lf, "THE MURDER", sp);
-        glow(lf, (W - hw) / 2, H - 54, "THE MURDER", C_TEAL, 2);
-        text_ex(lf, (W - hw) / 2, H - 54, "THE MURDER", sp, C_GOLD, C_GOLD, SOLID, 16);
+        int hw = text_w(lf, "MURDERNET", sp);
+        glow(lf, (W - hw) / 2, H - 54, "MURDERNET", C_TEAL, 2);
+        text_ex(lf, (W - hw) / 2, H - 54, "MURDERNET", sp, C_GOLD, C_GOLD, SOLID, 16);
         text(&font_small, (W - text_w(&font_small, f->board, 0)) / 2, H - 30, f->board, C_DIM);
         text(&font_small, (W - text_w(&font_small, f->version, 0)) / 2, H - 10, f->version, C_FAINT);
         return;
@@ -2818,6 +2867,7 @@ void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     else if (f->st.sd_sent && !slim && !xl) mini ? mini_sd_sent(f) : sd_sent_scene(f);   // the Waveshares keep no runs
     else if (f->st.sd_send && !slim && !xl) mini ? mini_sd_send(f) : sd_send_scene(f);
     else if (f->now - f->t0 < (f->st.head ? 5000u : 2200u)) mini ? mini_splash(f) : slim ? slim_splash(f) : xl || hub_sm ? xl_splash(f) : splash(f);
+    else if (f->saver && (xl || hub_sm)) murdernet_saver(f);   // the hub, 1 min untouched
     else if (hub_sm) {   // the 240x320 hub: the same pages, its own layout
         int cp = lcd_murder_pages(f->st.n_nodes, W);
         if (f->zoom >= 0) f->renaming ? sm_rename(f) : sm_detail(f);

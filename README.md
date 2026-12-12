@@ -1,6 +1,6 @@
-# The Murder
+# MurderNet
 
-The Murder is by [castdragon-hub](https://github.com/castdragon-hub), a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveESP) by RocketGod. It adds a **hub**:
+MurderNet is by [castdragon-hub](https://github.com/castdragon-hub), a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveESP) by RocketGod. It adds a **hub**:
 a Freenove ESP32-S3 Display 4.0" that doesn't scan itself. It listens to the scanning nodes over Bluetooth and shows
 them all at once. Every node is a **crow**; together they're the murder.
 
