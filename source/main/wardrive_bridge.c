@@ -6046,7 +6046,16 @@ static void nodes_fill(lcd_status_t *st) {
             for (size_t j = 0; j < sizeof(EXT_CH); j++)
                 if (EXT_CH[j] == plan[i]) { if (st->cover[j] < 250) st->cover[j]++; break; }
     }
-    if (board_watches_wdg()) n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);   // the WDG Wars nodes heard
+    if (board_watches_wdg()) {   // the WDG Wars nodes heard, under the nickname set on the hub if there is one
+        int w0 = n;
+        n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);
+        portENTER_CRITICAL(&s_nw_mux);
+        for (int i = w0; i < n; i++) {
+            const char *nn = cn_find(tmp[i].mac);
+            if (nn) { strlcpy(tmp[i].name, nn, CROW_NICK + 1); tmp[i].named = true; }
+        }
+        portEXIT_CRITICAL(&s_nw_mux);
+    }
     for (int i = 1; i < n; i++) {   // WDG nodes first, then by name, so tiles hold still while the radio comes and goes
         lcd_node_t k = tmp[i];
         int j = i;
