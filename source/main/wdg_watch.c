@@ -27,7 +27,7 @@ static const char *TAG = "wdg";
 #define WDG_FLEET_MS 30000  // a unicast frame this recent: it's talking inside a fleet, not just asking to join
 #define WDG_TEMP_MS 60000   // a temperature older than this is shown as unknown
 #define DUMP_N      12
-#define DUMP_BYTES  48      // whole 45-byte status beacon (type 06)
+#define DUMP_BYTES  216     // a whole frame (the largest WDG frames are 216 bytes)
 
 // The node's status beacon, read from the node firmware v42 (WDGNODEFW:0042): every ~8 s each node switches to the
 // control channel and broadcasts 45 bytes: "WDG1", type 06, its MAC (5-10), ... firmware version (31) ... chip
@@ -59,25 +59,32 @@ typedef struct {
 static const uint8_t COVER_CH[LCD_COVER_N] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
                                                36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
                                                132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173, 177 };
-#define WDG_REC     0x04    // node -> core: one wardrive record. "WDG1" 04, 4 bytes, text length (u16 LE) at 9, CSV at 11
+#define WDG_REC     0x04    // node -> core: wardrive records. "WDG1" 04, 4 bytes, text length (u16 LE) at 9, CSV at 11
 #define WDG_REC_TXT 11
-#define WDG_CH_MS   60000   // a channel counts as swept while a record from it is this recent (up to twice this)
+#define WDG_CH_MS   180000  // a channel counts as swept while a record from it is this recent (up to twice this):
+                            // a node sends its records in bursts minutes apart
 
-/// The channel of a WiGLE-style CSV record (MAC,SSID,Auth,FirstSeen,Channel,RSSI,...): the field after the date. An
-/// SSID may hold commas, so the date (dddd-dd-dd) is looked for rather than the fifth field taken. 0 = not found.
-static int rec_channel(const uint8_t *t, int n) {
-    int i = 0;
-    while (i < n) {
-        int j = i;
-        while (j < n && t[j] != ',') j++;
-        if (j - i >= 10 && t[i + 4] == '-' && t[i + 7] == '-' && t[i] >= '0' && t[i] <= '9') {
-            int ch = 0, k = j + 1;
-            for (; k < n && t[k] >= '0' && t[k] <= '9' && ch < 1000; k++) ch = ch * 10 + (t[k] - '0');
-            return k > j + 1 && (k == n || t[k] == ',') ? ch : 0;
+/// The channels in a node's record frame: one network a line, "MAC,SSID,auth,channel,RSSI,W,n" (node fw v42, seen
+/// 2026-12-15; no time or place, the core adds those). Read from the right, since an SSID may hold commas: the
+/// channel is the fourth field from the end. Bit i = COVER_CH[i].
+static uint64_t rec_channels(const uint8_t *t, int n) {
+    uint64_t bits = 0;
+    int ls = 0;
+    while (ls < n) {
+        int le = ls;
+        while (le < n && t[le] != '\n') le++;
+        int commas = 0, ce = le, cs = -1;
+        for (int i = le - 1; i >= ls; i--)
+            if (t[i] == ',' && ++commas == 3) ce = i;          // the channel field ends here
+            else if (t[i] == ',' && commas == 4) { cs = i + 1; break; }
+        if (cs > 0 && ce > cs && ce - cs <= 3) {
+            int ch = 0;
+            for (int i = cs; i < ce; i++) ch = t[i] >= '0' && t[i] <= '9' ? ch * 10 + (t[i] - '0') : -1000;
+            for (int j = 0; ch > 0 && j < LCD_COVER_N; j++) if (COVER_CH[j] == ch) { bits |= 1ULL << j; break; }
         }
-        i = j + 1;
+        ls = le + 1;
     }
-    return 0;
+    return bits;
 }
 
 typedef struct { uint8_t src[6]; bool bcast; int8_t rssi; uint16_t len; uint8_t b[DUMP_BYTES]; uint32_t ms; } wdg_dump_t;
@@ -130,9 +137,9 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
         if (!bcast && plen > WDG_REC_TXT && !memcmp(pl, "WDG1", 4) && pl[4] == WDG_REC) {
             int tl = pl[9] | pl[10] << 8;
             if (tl > plen - WDG_REC_TXT) tl = plen - WDG_REC_TXT;
-            const int ch = rec_channel(pl + WDG_REC_TXT, tl);
+            const uint64_t chs = rec_channels(pl + WDG_REC_TXT, tl);
             if (t - n->ch_roll_ms >= WDG_CH_MS) { n->ch_prev = n->ch_cur; n->ch_cur = 0; n->ch_roll_ms = t; }
-            for (int j = 0; ch && j < LCD_COVER_N; j++) if (COVER_CH[j] == ch) { n->ch_cur |= 1ULL << j; break; }
+            n->ch_cur |= chs;
         }
         if (bcast) n->bcast++; else { n->ucast++; n->last_ucast_ms = t; }
         n->rssi = p->rx_ctrl.rssi;
@@ -276,11 +283,15 @@ void wdg_watch_report(void (*line)(const char *fmt, ...)) {
     for (int j = 0; j < DUMP_N; j++) {
         const wdg_dump_t *x = &d[(di + j) % DUMP_N];
         if (!x->ms) continue;
-        char hex[DUMP_BYTES * 2 + 1];
         int k = x->len < DUMP_BYTES ? x->len : DUMP_BYTES;
-        for (int b = 0; b < k; b++) snprintf(hex + 2 * b, 3, "%02x", x->b[b]);
-        hex[2 * k] = 0;
-        line("WD:WDGRAW from=%02X%02X %s rssi=%d len=%u ago=%lums %s", x->src[4], x->src[5], x->bcast ? "bcast" : "ucast",
-             x->rssi, x->len, (unsigned long)(t - x->ms), hex);
+        line("WD:WDGRAW from=%02X%02X %s rssi=%d len=%u ago=%lums", x->src[4], x->src[5], x->bcast ? "bcast" : "ucast",
+             x->rssi, x->len, (unsigned long)(t - x->ms));
+        for (int o = 0; o < k; o += 96) {   // 96 bytes a line: the console's lines are 384 characters at most
+            char hex[96 * 2 + 1];
+            int m = k - o < 96 ? k - o : 96;
+            for (int b = 0; b < m; b++) snprintf(hex + 2 * b, 3, "%02x", x->b[o + b]);
+            hex[2 * m] = 0;
+            line("WD:WDGHEX +%d %s", o, hex);
+        }
     }
 }
