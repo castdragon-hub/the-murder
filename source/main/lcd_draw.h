@@ -64,3 +64,5 @@ char lcd_detail_key(int x, int y, int w);
 int lcd_act_index(uint8_t ch);
 /// Draw rows y0..y0+LCD_SH-1 of the frame into `strip` (f->w pixels a row, RGB565, byte-swapped for the wire).
 void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f);
+/// Time the crow radar took since the last call (us), for the frame stats.
+uint32_t lcd_draw_scene_us(void);

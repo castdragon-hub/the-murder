@@ -172,6 +172,8 @@ bool lcd_running(void);
 void lcd_roost(void);
 /// "240x320" / "128x128" while a screen runs, else "".
 const char *lcd_size(void);
+/// The screen's frame time (ms, running average) and the strips the last frame sent.
+void lcd_frame_stats(int *ms, int *strips, int *scene_ms);
 /// A Wi-Fi AP sighting (Wi-Fi scan or capture): unique count, "+new" ticker, channel activity.
 void lcd_note_ap(const uint8_t *bssid, uint8_t channel);
 /// Full-screen flashing banner for `ms` (0 ends it). `soft` banners never replace one already showing. `rgb`: the

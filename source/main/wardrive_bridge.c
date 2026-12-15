@@ -4113,6 +4113,11 @@ static void cmd_info(void) {
     unsigned long up = (unsigned long)(esp_timer_get_time() / 1000000);
     send_line("WardriveESP %s%s  ·  %s rev %d.%d  ·  %s", FW_VERSION, FW_TAG, CONFIG_IDF_TARGET,
               ci.revision / 100, ci.revision % 100, s_name);
+    if (lcd_running()) {
+        int fms, fst, fsc;
+        lcd_frame_stats(&fms, &fst, &fsc);
+        if (fms > 0) send_line("screen frame %d ms (%d.%d fps), radar %d ms, %d strips sent", fms, 1000 / fms, 10000 / fms % 10, fsc, fst);
+    }
     if (s_has_batt)
         send_line("board %s  ·  LED ring %d px  ·  battery %d%% (%d mV)%s%s", BOARDS[s_board].name, s_led_n,
                   s_batt_pct, s_batt_mv, lcd_running() ? "  ·  screen " : "", lcd_size());

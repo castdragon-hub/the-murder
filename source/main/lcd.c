@@ -1443,6 +1443,7 @@ static spi_transaction_t s_tx;
 static int s_tx_k = -1;           // the strip in flight, -1 = none
 static uint32_t s_tx_h;
 static bool s_tx_lock;
+static int s_frame_ms, s_frame_strips, s_scene_ms;   // render time (ms, averaged), strips sent last frame
 static void tx_finish(void) {
     if (s_tx_k < 0) return;
     spi_transaction_t *r;
@@ -1458,7 +1459,7 @@ static void render(const lcd_frame_t *f, bool lock) {
     const int w = s_panel->w;
     const bool two = s_wire[1] != NULL;
     const size_t n = (size_t)w * SH * (s_strip3 ? 3 : 2);
-    int cur = 0;
+    int cur = 0, sent = 0;
     for (int k = 0; k < s_panel->h / SH; k++) {
         int y0 = k * SH;
         // 16-bit panels draw straight into the wire buffer: the one not in flight
@@ -1486,12 +1487,13 @@ static void render(const lcd_frame_t *f, bool lock) {
         s_tx.length = n * 8;
         s_tx.tx_buffer = s_wire[cur];
         if (spi_device_queue_trans(s_dev, &s_tx, portMAX_DELAY) == ESP_OK) {
-            s_tx_k = k; s_tx_h = h; s_tx_lock = lock;
+            s_tx_k = k; s_tx_h = h; s_tx_lock = lock; sent++;
             if (two) cur ^= 1;
             else tx_finish();   // one buffer: it can't be drawn into again until sent
         } else if (lock) lcd_bus_unlock();
     }
     tx_finish();
+    s_frame_strips = sent;
 }
 
 // One frame's worth of state, gathered once.
@@ -1661,7 +1663,12 @@ static void lcd_task(void *arg) {
             s_session_at[(now / 1000) % 10] = f.session;
         }
         bool alerting = f.alerting;
+        int64_t r0 = esp_timer_get_time();
         render(&f, true);
+        int fm = (int)((esp_timer_get_time() - r0) / 1000);
+        s_frame_ms = s_frame_ms ? (s_frame_ms * 7 + fm) / 8 : fm;   // a running average
+        int sm = (int)(lcd_draw_scene_us() / 1000);
+        s_scene_ms = s_scene_ms ? (s_scene_ms * 7 + sm) / 8 : sm;
         if (bl != BL_ON) { backlight(BL_ON); bl = BL_ON; }
         if (s_roost_at && now_ms() - s_roost_at >= 3000) roost_sleep();   // the nest showed for 3 s
         // The head (crow radar on screen, nothing else to do) draws back to back so the sweep moves smoothly.
@@ -1754,6 +1761,7 @@ bool lcd_sd_slot(int *host, int *cs) {
 
 void lcd_bus_lock(void) { if (s_bus_lock) xSemaphoreTake(s_bus_lock, portMAX_DELAY); }
 void lcd_bus_unlock(void) { if (s_bus_lock) xSemaphoreGive(s_bus_lock); }
+void lcd_frame_stats(int *ms, int *strips, int *scene_ms) { *ms = s_frame_ms; *strips = s_frame_strips; *scene_ms = s_scene_ms; }
 const char *lcd_size(void) { return !s_task ? "" : s_panel->size; }
 
 void lcd_alert(const char *label, uint32_t ms, bool soft, uint32_t rgb, bool police) {

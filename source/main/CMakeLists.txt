@@ -7,3 +7,5 @@ idf_component_register(
 )
 # Record the cause of a crash in RTC memory before the stock panic handler runs (reported as WD:CRASH next boot).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+# The screen's per-pixel drawing runs every frame: built for speed, the rest for size.
+set_source_files_properties(lcd_draw.c PROPERTIES COMPILE_OPTIONS "-O2")

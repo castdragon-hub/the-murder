@@ -8,6 +8,13 @@
 #include "lcd_draw.h"
 #include "lcd_fonts.h"
 #include "lcd_sprites.h"
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+static uint32_t s_scene_us;   // time spent in the radar this frame (lcd_draw_scene_us)
+uint32_t lcd_draw_scene_us(void) { uint32_t v = s_scene_us; s_scene_us = 0; return v; }
+#else
+uint32_t lcd_draw_scene_us(void) { return 0; }
+#endif
 #if defined(__has_include)
 #if __has_include("sdkconfig.h")
 #include "sdkconfig.h"
@@ -1933,7 +1940,7 @@ static void murder_banner(const lcd_frame_t *f, uint16_t c, const char *title, b
 static void xl_nodes(const lcd_frame_t *f) {
     if (f->zoom >= 0) return;   // the rename screen draws instead (lcd_draw_strip)
 #if HAVE_HUB
-    crow_scene(f->now, 8000, 110);   // the dark crow, faint, a slow sweep behind the tiles
+    crow_scene(f->now, 12000, 110);   // the dark crow, faint, a slow sweep behind the tiles
 #else
     background();
 #endif
@@ -2599,26 +2606,31 @@ static inline uint16_t crow_ghost(uint16_t c) {
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
+// Bearings 0-4095 as unit vectors x 1024 (cos, sin), for the wedge test below.
+static int16_t s_cs[256][2];
+static void cs_tab(void) {
+    if (s_cs[0][0]) return;
+    for (int k = 0; k < 256; k++) {
+        float a = k * 6.2831853f / 256;
+        s_cs[k][0] = (int16_t)lroundf(cosf(a) * 1024);
+        s_cs[k][1] = (int16_t)lroundf(sinf(a) * 1024);
+    }
+}
+// Behind the beam, past this (1/256 turns), the afterglow, the echo and the outline's flash have all faded to nothing:
+// those pixels only need the still parts, not their bearing.
+#define WEDGE 106
+
 // `t` ms into the sweep, one turn every `period` ms; `lvl` 0-256 dims the whole scene (256 = full).
 // `sx, sy`: where the radar is centered (-1: on the crow, or mid-screen without him).
-// The crow radar's beam: 60 even steps a turn (6 degrees), one per frame and no faster than SWEEP_STEP_MS, so it flows
-// at the same pace whatever a frame costs instead of jumping by however much time the last frame took.
-#define SWEEP_STEPS   60
-#define SWEEP_STEP_MS 160   // 60 x 160 ms: one turn in about 10 s at most
-static int s_sweep;
-static uint32_t s_sweep_ms;
-static void sweep_frame(uint32_t now) {
-    if (now - s_sweep_ms < SWEEP_STEP_MS) return;
-    s_sweep = (s_sweep + 1) % SWEEP_STEPS;
-    s_sweep_ms = now;
-}
-
 static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy, uint16_t ac) {
-    (void)t; (void)period;   // the beam's pace is the frame's step (sweep_frame), the same on every page
+#ifdef ESP_PLATFORM
+    const int64_t prof0 = esp_timer_get_time();
+#endif
     static const uint8_t RING[8] = { 255, 210, 140, 80, 40, 18, 8, 0 };   // an echo ring's cross-section, by px
     crow_tabs();
+    cs_tab();
     background();
-    int a4 = s_sweep * 4096 / SWEEP_STEPS;
+    int a4 = (int)((uint64_t)(t % period) * 4096 / period);   // one time per frame: every strip agrees
 #if HAVE_CROW
     const bool art = W == 320 && H == 480;   // the art is drawn for 320x480; a 240x320 hub gets the radar alone
     const int side0 = art ? CROW_X + CROW_W * 30 / 100 : W;
@@ -2627,6 +2639,19 @@ static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy, 
     const int side0 = W;
 #endif
     const int scx = sx >= 0 ? sx : art ? CROW_SCX : W / 2, scy = sy >= 0 ? sy : art ? CROW_SCY : H / 2;
+    // The wedge that moves: from WEDGE+2 behind the beam to 2 ahead of it (a little slack each side), under half a turn,
+    // so "inside" is two cross products: left of the trailing edge and right of the leading one.
+    const int *lead = (const int[2]){ s_cs[((a4 >> 4) + 2) & 255][0], s_cs[((a4 >> 4) + 2) & 255][1] };
+    const int *trail = (const int[2]){ s_cs[((a4 >> 4) - WEDGE - 2) & 255][0], s_cs[((a4 >> 4) - WEDGE - 2) & 255][1] };
+    // The range rings by squared distance, as floor(sqrt(d2)) - R would give: 0 on [R, R+1), +-1 on [R-1, R) and [R+1, R+2).
+    int rin[5][4];
+    for (int n = 0; n < 5; n++) {
+        int R = 60 + 50 * n;
+        rin[n][0] = (R - 1) * (R - 1);
+        rin[n][1] = R * R;
+        rin[n][2] = (R + 1) * (R + 1);
+        rin[n][3] = (R + 2) * (R + 2);
+    }
     for (int y = s_y0; y < s_y0 + SH && y < H; y++) {
         uint16_t *row = &s_px[(y - s_y0) * W];
         int dy = y - scy;
@@ -2639,29 +2664,33 @@ static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy, 
 #if HAVE_CROW
             int cx = x - CROW_X;
             int al = (art && cx >= 0 && cx < CROW_W && cy >= 0 && cy < CROW_H) ? crow_alpha[cy * CROW_W + cx] : 0;
-            int dist = art ? crow_dist[y * W + x] : 255;
 #else
-            const int al = 0, dist = 255;   // no crow: no body, no outline, no echo
+            const int al = 0;
 #endif
-            int delta = 255, i = 0;
+            int dist = 255, delta = 255, i = 0;
             if (d2 < 280 * 280) {
-                int rr = (int)sqrtf((float)d2);
-                for (int R = 60; R <= 260; R += 50) {   // range rings
-                    int e = rr - R;
-                    if (e == 0) i += 50; else if (e == 1 || e == -1) i += 14;
-                }
+                if (d2 >= rin[0][0] && d2 < rin[4][3])
+                    for (int n = 0; n < 5; n++) {        // range rings
+                        if (d2 < rin[n][0]) break;
+                        if (d2 < rin[n][3]) { i += d2 >= rin[n][1] && d2 < rin[n][2] ? 50 : 14; break; }
+                    }
                 if (dx == 0 || dy == 0) i += 20;        // crosshair
-                int d4 = (a4 - iatan2_4k(dy, dx)) & 4095;
-                delta = d4 >> 4;
-                if (d4 < 40) i += 110 * (40 - d4) / 40; // the beam's leading edge, soft
-                if (al < 110) {
-                    i += lerp_tab(s_trail, d4) * 46 >> 8;   // its afterglow
-                    int side = (x - side0) * 256 / 60;
-                    if (art && side > 0) {                      // the bounce: an echo ring leaving his back
-                        if (side > 256) side = 256;
-                        int center = 6 + 30 * (delta > 49 ? 49 : delta) / 49, e = dist - center;
-                        if (e < 0) e = -e;
-                        if (e < 8) i += RING[e] * s_bnc[delta] / 255 * side * 150 >> 16;
+                if (trail[0] * dy - trail[1] * dx >= 0 && dx * lead[1] - dy * lead[0] >= 0) {   // in the moving wedge
+#if HAVE_CROW
+                    if (art) dist = crow_dist[y * W + x];
+#endif
+                    int d4 = (a4 - iatan2_4k(dy, dx)) & 4095;
+                    delta = d4 >> 4;
+                    if (d4 < 40) i += 110 * (40 - d4) / 40; // the beam's leading edge, soft
+                    if (al < 110) {
+                        i += lerp_tab(s_trail, d4) * 46 >> 8;   // its afterglow
+                        int side = (x - side0) * 256 / 60;
+                        if (art && side > 0) {                      // the bounce: an echo ring leaving his back
+                            if (side > 256) side = 256;
+                            int center = 6 + 30 * (delta > 49 ? 49 : delta) / 49, e = dist - center;
+                            if (e < 0) e = -e;
+                            if (e < 8) i += RING[e] * s_bnc[delta] / 255 * side * 150 >> 16;
+                        }
                     }
                 }
             }
@@ -2678,6 +2707,9 @@ static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy, 
             row[x] = sw(p);
         }
     }
+#ifdef ESP_PLATFORM
+    s_scene_us += (uint32_t)(esp_timer_get_time() - prof0);
+#endif
 }
 #endif
 
@@ -2697,7 +2729,7 @@ static void murdernet_saver(const lcd_frame_t *f) {
     if (big) { ex = CROW_X + SAVER_EYE_X; ey = CROW_Y + SAVER_EYE_Y; er = 20; }
     else { ex = ox + (SAVER_EYE_X * k >> 8); ey = oy + (SAVER_EYE_Y * k >> 8); er = 18; }
 #endif
-    crow_scene_at(f->now, 4000, 256, ex, ey, C_GREEN);   // green whatever the theme; on 320x480 the crow comes with it, over the radar
+    crow_scene_at(f->now, 10000, 256, ex, ey, C_GREEN);   // green whatever the theme; on 320x480 the crow comes with it, over the radar
 #if HAVE_CROW
     if (!big) {   // the radar alone came at this size: lay the crow over it, scaled
         for (int y = s_y0 > oy ? s_y0 : oy; y < s_y0 + SH && y < oy + dh && y < H; y++) {
@@ -2871,7 +2903,6 @@ static void xl_roost(const lcd_frame_t *f) { (void)f; background(); }
 void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     s_px = strip;
     s_y0 = y0;
-    if (y0 == 0) sweep_frame(f->now);   // a new frame: the beam moves one step
     s_th = &THEMES[f->theme < LCD_THEMES ? f->theme : 0];
     s_w = f->w;
     s_h = f->h;
