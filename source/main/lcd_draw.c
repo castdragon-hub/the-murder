@@ -2613,12 +2613,11 @@ static void sweep_frame(uint32_t now) {
     s_sweep_ms = now;
 }
 
-static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy) {
+static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy, uint16_t ac) {
     (void)t; (void)period;   // the beam's pace is the frame's step (sweep_frame), the same on every page
     static const uint8_t RING[8] = { 255, 210, 140, 80, 40, 18, 8, 0 };   // an echo ring's cross-section, by px
     crow_tabs();
     background();
-    uint16_t ac = C_CYAN;
     int a4 = s_sweep * 4096 / SWEEP_STEPS;
 #if HAVE_CROW
     const bool art = W == 320 && H == 480;   // the art is drawn for 320x480; a 240x320 hub gets the radar alone
@@ -2683,7 +2682,7 @@ static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy) 
 #endif
 
 #if HAVE_HUB
-static void crow_scene(uint32_t t, uint32_t period, int lvl) { crow_scene_at(t, period, lvl, -1, -1); }
+static void crow_scene(uint32_t t, uint32_t period, int lvl) { crow_scene_at(t, period, lvl, -1, -1, C_CYAN); }
 
 // ── The MurderNet screensaver (the hub, 1 min untouched): the crow Scope's radar spreading from the crow's eye, behind
 // him, a red glow breathing in the socket, the name under him. 320x480 draws the art as on the splash; 240x320 scales it.
@@ -2698,7 +2697,7 @@ static void murdernet_saver(const lcd_frame_t *f) {
     if (big) { ex = CROW_X + SAVER_EYE_X; ey = CROW_Y + SAVER_EYE_Y; er = 20; }
     else { ex = ox + (SAVER_EYE_X * k >> 8); ey = oy + (SAVER_EYE_Y * k >> 8); er = 18; }
 #endif
-    crow_scene_at(f->now, 4000, 256, ex, ey);   // on 320x480 the crow comes with it, over the radar
+    crow_scene_at(f->now, 4000, 256, ex, ey, C_GREEN);   // green whatever the theme; on 320x480 the crow comes with it, over the radar
 #if HAVE_CROW
     if (!big) {   // the radar alone came at this size: lay the crow over it, scaled
         for (int y = s_y0 > oy ? s_y0 : oy; y < s_y0 + SH && y < oy + dh && y < H; y++) {
