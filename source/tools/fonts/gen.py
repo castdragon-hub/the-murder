@@ -1,9 +1,14 @@
 """Rasterize the screen fonts into 4-bit anti-aliased glyph tables for lcd.c.
 Usage: gen.py <font dir> <out .h>  (fonts from github.com/google/fonts: ofl/orbitron, ofl/rajdhani, ofl/sharetechmono)"""
 import sys, os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 src, out = sys.argv[1], sys.argv[2]
+# Crisp edges: FreeType's coverage is stretched so a pixel under ~1/4 covered goes dark and one over ~3/4 goes full,
+# leaving a one-step fringe instead of a grey halo. The 320x480 panels are ~165 ppi: plain coverage reads as blur there.
+LO, HI = 64, 192
+def crisp(v): return 0 if v <= LO else 255 if v >= HI else (v - LO) * 255 // (HI - LO)
+BOLD = {"font_small"}   # 1 px strokes are hard to read on the panels: baked 1 px bold
 ASCII = "".join(chr(c) for c in range(32, 127))
 # name, file, weight (variable fonts), px, charset, comment
 FONTS = [
@@ -42,9 +47,16 @@ for name, file, wght, px, chars, why in FONTS:
             glyphs.append((0, 0, 0, 0, adv, len(bits))); continue
         img = Image.new("L", (w, h), 0)
         ImageDraw.Draw(img).text((-x0, -y0), ch, font=f, fill=255, anchor="ls")
+        if name in BOLD:   # one pixel wider, strokes doubled here rather than smeared on the panel at draw time
+            wide = Image.new("L", (w + 1, h), 0)
+            wide.paste(img, (0, 0))
+            right = Image.new("L", (w + 1, h), 0)
+            right.paste(img, (1, 0))
+            img = ImageChops.lighter(wide, right)
+            w += 1
         px_ = img.tobytes()
         off = len(bits)
-        nib = [min(15, (v + 8) // 17) for v in px_]
+        nib = [min(15, (crisp(v) + 8) // 17) for v in px_]
         if len(nib) & 1: nib.append(0)
         for i in range(0, len(nib), 2): bits.append((nib[i] << 4) | nib[i + 1])
         glyphs.append((w, h, x0, y0 + asc, adv, off))

@@ -3721,6 +3721,7 @@ static void lcd_fill(lcd_status_t *st) {
     st->captures = s_cap_hs + s_cap_pmkid;
     st->bt_devices = s_bt_last;
     st->batt_pct = s_has_batt ? s_batt_pct : -1;
+    st->batt_mv = s_has_batt && s_batt_pct >= 0 ? s_batt_mv : 0;
     st->aps_live = apc_live((uint32_t)(esp_timer_get_time() / 1000));
     st->aps_session = apc_session();
     static int linked = -1;   // a run is one stretch linked to a host, or one stretch without
@@ -6049,6 +6050,7 @@ static void nodes_fill(lcd_status_t *st) {
     if (board_watches_wdg()) {   // the WDG Wars nodes heard, under the nickname set on the hub if there is one
         int w0 = n;
         n += wdg_watch_fill(tmp + n, LCD_NODES_MAX - n);
+        wdg_watch_cover(st->cover);   // the channels its nodes' wardrive records come from
         portENTER_CRITICAL(&s_nw_mux);
         for (int i = w0; i < n; i++) {
             const char *nn = cn_find(tmp[i].mac);

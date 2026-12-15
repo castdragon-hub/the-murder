@@ -209,8 +209,8 @@ enum { SOLID, VERT, HORIZ };
 // Text with its baseline at `base`. VERT shades c1 (cap top) → c2 (baseline), HORIZ c1 (left) → c2 (right end).
 static void text_ex(const lcd_font_t *f, int x, int base, const char *s, int sp, uint16_t c1, uint16_t c2, int mode, int a) {
     int top = base - f->ascent, span = text_w(f, s, sp), x0 = x, cap = f->ascent * 3 / 4;
-    int bold = f == &font_small;   // its 1 px strokes were hard to read on the panels: each pixel also lands 1 px right
 #ifdef LCD_MARGIN_CHECK
+    int bold = f == &font_small;   // its glyphs carry a baked 1 px bold (gen.py): ink 1 px past the advance
     if (base - 1 >= s_y0 && base - 1 < s_y0 + SH && (x < LCD_MARGIN_CHECK || x + span + bold > W - LCD_MARGIN_CHECK))
         fprintf(stderr, "  %dx%d text '%s' spans x %d..%d (y %d)\n", W, H, s, x, x + span + bold, base);
 #endif
@@ -230,7 +230,6 @@ static void text_ex(const lcd_font_t *f, int x, int base, const char *s, int sp,
                     if (!v) continue;
                     if (mode == HORIZ) c = mix(c1, c2, gx + col - x0, span);
                     blend(gx + col, gy + row, c, (v * a + 7) / 15);
-                    if (bold) blend(gx + col + 1, gy + row, c, (v * a + 7) / 15);
                 }
             }
         }
@@ -260,6 +259,11 @@ static void esp_pill(int x, int y) {
     text(&font_title, x + 5, y + 16, "ESP", C_BLACK);
 }
 
+// The hub's battery as a row value: "87%  3.92V" (the voltage when the gauge reads one).
+static void batt_text(char *b, size_t n, const lcd_status_t *st) {
+    if (st->batt_mv > 0) snprintf(b, n, "%d%%  %d.%02dV", st->batt_pct, st->batt_mv / 1000, st->batt_mv % 1000 / 10);
+    else snprintf(b, n, "%d%%", st->batt_pct);
+}
 static void battery(int pct, int x, int y) {
     if (pct < 0) return;
     if (pct > 100) pct = 100;
@@ -1403,7 +1407,7 @@ static void slim_info(const lcd_frame_t *f) {
     slim_row(y, "SESSION", b, C_WHITE); y += 21;
     snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
     slim_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 21;
-    if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+    if (st->batt_pct >= 0) batt_text(b, sizeof(b), st);
     else snprintf(b, sizeof(b), "USB");
     slim_row(y, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     if (f->touch) text(&font_small, 8, 316, "HOLD TO GO DARK", C_FAINT);
@@ -1515,7 +1519,7 @@ static void reg_info(const lcd_frame_t *f) {
     reg_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 22;
     snprintf(b, sizeof(b), "%lu", (unsigned long)st->sd_waiting);
     reg_row(y, "RUNS ON SD", b, st->sd_waiting ? C_MAG : C_DIM); y += 22;
-    if (st->batt_pct >= 0) snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+    if (st->batt_pct >= 0) batt_text(b, sizeof(b), st);
     else snprintf(b, sizeof(b), "USB POWER");
     reg_row(y, "BATTERY", b, st->batt_pct < 0 ? C_DIM : st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     text(&font_small, 10, 314, "HOLD TO GO DARK", C_FAINT);
@@ -1774,7 +1778,7 @@ static void xl_info(const lcd_frame_t *f) {
         xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
     }
     if (st->batt_pct >= 0) {   // no battery (the Grande, a CYD on USB): no row for one
-        snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+        batt_text(b, sizeof(b), st);
         xl_row(y, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     }
     if (f->touch && f->st.head) {   // the head: a tap here picks the next color theme
@@ -2517,7 +2521,7 @@ static void sm_info(const lcd_frame_t *f) {
     }
     reg_row(lcd_info_rot_y(W), "SCREEN (TAP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN);
     if (st->batt_pct >= 0) {   // no battery on a USB-powered CYD: no row for one
-        snprintf(b, sizeof(b), "%d%%", st->batt_pct);
+        batt_text(b, sizeof(b), st);
         reg_row(lcd_info_rot_y(W) + 22, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     }
     if (f->touch) {

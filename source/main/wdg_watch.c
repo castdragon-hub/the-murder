@@ -51,7 +51,34 @@ typedef struct {
     int8_t   temp;            // °C from its status beacon, -128 = none yet
     uint8_t  fw;              // node firmware version from the beacon, 0 = none yet
     uint32_t temp_ms;
+    uint64_t ch_cur, ch_prev; // channels (bit i = COVER_CH[i]) its wardrive records came from: this minute, the last
+    uint32_t ch_roll_ms;      // when ch_cur last rolled over into ch_prev
 } wdg_node_t;
+
+// The hub's coverage order (lcd.h LCD_COVER_N): 2.4 GHz 1-14, then 5 GHz.
+static const uint8_t COVER_CH[LCD_COVER_N] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+                                               36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
+                                               132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173, 177 };
+#define WDG_REC     0x04    // node -> core: one wardrive record. "WDG1" 04, 4 bytes, text length (u16 LE) at 9, CSV at 11
+#define WDG_REC_TXT 11
+#define WDG_CH_MS   60000   // a channel counts as swept while a record from it is this recent (up to twice this)
+
+/// The channel of a WiGLE-style CSV record (MAC,SSID,Auth,FirstSeen,Channel,RSSI,...): the field after the date. An
+/// SSID may hold commas, so the date (dddd-dd-dd) is looked for rather than the fifth field taken. 0 = not found.
+static int rec_channel(const uint8_t *t, int n) {
+    int i = 0;
+    while (i < n) {
+        int j = i;
+        while (j < n && t[j] != ',') j++;
+        if (j - i >= 10 && t[i + 4] == '-' && t[i + 7] == '-' && t[i] >= '0' && t[i] <= '9') {
+            int ch = 0, k = j + 1;
+            for (; k < n && t[k] >= '0' && t[k] <= '9' && ch < 1000; k++) ch = ch * 10 + (t[k] - '0');
+            return k > j + 1 && (k == n || t[k] == ',') ? ch : 0;
+        }
+        i = j + 1;
+    }
+    return 0;
+}
 
 typedef struct { uint8_t src[6]; bool bcast; int8_t rssi; uint16_t len; uint8_t b[DUMP_BYTES]; uint32_t ms; } wdg_dump_t;
 
@@ -99,6 +126,13 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
             const int8_t c = (int8_t)pl[WDG_ST_TEMP];
             if (c > -40 && c < 125) { n->temp = c; n->temp_ms = t; }
             n->fw = pl[WDG_ST_FW];
+        }
+        if (!bcast && plen > WDG_REC_TXT && !memcmp(pl, "WDG1", 4) && pl[4] == WDG_REC) {
+            int tl = pl[9] | pl[10] << 8;
+            if (tl > plen - WDG_REC_TXT) tl = plen - WDG_REC_TXT;
+            const int ch = rec_channel(pl + WDG_REC_TXT, tl);
+            if (t - n->ch_roll_ms >= WDG_CH_MS) { n->ch_prev = n->ch_cur; n->ch_cur = 0; n->ch_roll_ms = t; }
+            for (int j = 0; ch && j < LCD_COVER_N; j++) if (COVER_CH[j] == ch) { n->ch_cur |= 1ULL << j; break; }
         }
         if (bcast) n->bcast++; else { n->ucast++; n->last_ucast_ms = t; }
         n->rssi = p->rx_ctrl.rssi;
@@ -156,6 +190,12 @@ static int core_index(const wdg_node_t *n) {
     return best >= 0 ? best : n_quiet == 1 ? quiet : -1;
 }
 
+/// The channels a node's records came from lately (none once it has been quiet two windows). Under s_mux.
+static uint64_t node_channels(const wdg_node_t *n, uint32_t t) {
+    const uint32_t age = t - n->ch_roll_ms;
+    return age < WDG_CH_MS ? n->ch_cur | n->ch_prev : age < 2 * WDG_CH_MS ? n->ch_cur : 0;
+}
+
 int wdg_watch_fill(lcd_node_t *out, int max) {
     const uint32_t t = now_ms();
     int k = 0;
@@ -179,9 +219,22 @@ int wdg_watch_fill(lcd_node_t *out, int max) {
         if (n->last_ucast_ms && t - n->last_ucast_ms <= WDG_FLEET_MS) o->flags |= LCD_NODE_LINKED;
         if (t - n->last_ms <= WDG_DEAD_MS) o->flags |= LCD_NODE_SCANNING;
         if (i == core) { o->flags |= LCD_NODE_CORE | LCD_NODE_LINKED; strlcpy(o->name, "CORE", sizeof(o->name)); }
+        const uint64_t ch = node_channels(n, t);
+        o->bands = (uint8_t)((ch & 0x3FFF ? 1 : 0) | (ch >> 14 ? 2 : 0));
     }
     portEXIT_CRITICAL(&s_mux);
     return k;
+}
+
+void wdg_watch_cover(uint8_t *cover) {
+    const uint32_t t = now_ms();
+    portENTER_CRITICAL(&s_mux);
+    for (int i = 0; i < WDG_MAX; i++) {
+        if (!s_n[i].last_ms || t - s_n[i].last_ms > WDG_DEAD_MS) continue;
+        const uint64_t ch = node_channels(&s_n[i], t);
+        for (int j = 0; j < LCD_COVER_N; j++) if ((ch >> j) & 1 && cover[j] < 250) cover[j]++;
+    }
+    portEXIT_CRITICAL(&s_mux);
 }
 
 void wdg_watch_set_dump(bool on) {
@@ -207,8 +260,12 @@ void wdg_watch_report(void (*line)(const char *fmt, ...)) {
     line("WD:WDG ch=%u frames=%lu not_wdg=%lu dump=%s", s_ch, (unsigned long)total, (unsigned long)other, dump ? "on" : "off");
     for (int i = 0; i < WDG_MAX; i++) {
         if (!n[i].last_ms) continue;
-        char tc[24] = "";
+        char tc[48] = "";
         if (n[i].temp_ms) snprintf(tc, sizeof(tc), " temp=%dC/%lus", n[i].temp, (unsigned long)((t - n[i].temp_ms) / 1000));
+        const uint64_t ch = node_channels(&n[i], t);
+        char cc[24];
+        snprintf(cc, sizeof(cc), " ch=%d+%d", __builtin_popcountll(ch & 0x3FFF), __builtin_popcountll(ch >> 14));
+        strlcat(tc, cc, sizeof(tc));
         line("WD:WDG node=%02X%02X mac=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d frames=%lu bcast=%lu ucast=%lu to_it=%lu dsts=%u len=%u age=%lus fw=%u%s %s",
              n[i].mac[4], n[i].mac[5], n[i].mac[0], n[i].mac[1], n[i].mac[2], n[i].mac[3], n[i].mac[4], n[i].mac[5],
              n[i].rssi, (unsigned long)n[i].frames, (unsigned long)n[i].bcast, (unsigned long)n[i].ucast, (unsigned long)n[i].to_me, n[i].n_dst,

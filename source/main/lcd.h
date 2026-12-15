@@ -52,6 +52,7 @@ typedef struct {
     uint32_t captures;       // handshakes + PMKIDs this session
     uint32_t bt_devices;     // Bluetooth devices last window (BT mode)
     int      batt_pct;       // -1 = no gauge
+    int      batt_mv;        // battery voltage in mV, 0 = unknown
     uint32_t aps_live;       // APs heard in the last 20-30 s
     uint32_t aps_session;    // unique APs since boot
     uint32_t aps_run;        // unique APs this run: since the board last linked to a host or lost it

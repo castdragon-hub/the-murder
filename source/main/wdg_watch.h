@@ -13,6 +13,8 @@ bool wdg_watch_start(uint8_t channel);
 uint8_t wdg_watch_channel(void);
 /// Copy the WDG nodes heard into `out` (at most `max`), newest state; returns how many.
 int wdg_watch_fill(lcd_node_t *out, int max);
+/// Add each live node's recent channels (from the wardrive records it sends its core) to the hub's coverage counts.
+void wdg_watch_cover(uint8_t *cover);
 /// Console: one line per node, totals, and (dump on) every WDG frame's first bytes as hex, to learn the format.
 void wdg_watch_report(void (*line)(const char *fmt, ...));
 void wdg_watch_set_dump(bool on);
