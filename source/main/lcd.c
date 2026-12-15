@@ -1436,33 +1436,62 @@ static void render_io(const lcd_frame_t *f) {
 }
 #endif
 
+// The strip on the wire goes out by DMA while the next one is drawn: two wire buffers (s_wire[0/1]), one transfer in
+// flight at most. Without the second buffer (no memory) each strip is waited for, as before.
+static void *s_wire[2];
+static spi_transaction_t s_tx;
+static int s_tx_k = -1;           // the strip in flight, -1 = none
+static uint32_t s_tx_h;
+static bool s_tx_lock;
+static void tx_finish(void) {
+    if (s_tx_k < 0) return;
+    spi_transaction_t *r;
+    if (spi_device_get_trans_result(s_dev, &r, portMAX_DELAY) == ESP_OK) s_hash[s_tx_k] = s_tx_h;
+    s_tx_k = -1;
+    if (s_tx_lock) lcd_bus_unlock();
+}
+
 static void render(const lcd_frame_t *f, bool lock) {
 #if CONFIG_IDF_TARGET_ESP32S3
     if (s_io) { render_io(f); return; }   // no card on its bus: nothing to share it with
 #endif
-    int w = s_panel->w;
+    const int w = s_panel->w;
+    const bool two = s_wire[1] != NULL;
+    const size_t n = (size_t)w * SH * (s_strip3 ? 3 : 2);
+    int cur = 0;
     for (int k = 0; k < s_panel->h / SH; k++) {
         int y0 = k * SH;
-        lcd_draw_strip(s_strip, y0, f);
+        // 16-bit panels draw straight into the wire buffer: the one not in flight
+        uint16_t *px16 = s_strip3 ? s_strip : (uint16_t *)s_wire[cur];
+        lcd_draw_strip(px16, y0, f);
         uint32_t h = 2166136261u;
-        const uint32_t *px = (const uint32_t *)s_strip;
+        const uint32_t *px = (const uint32_t *)px16;
         for (int i = 0; i < w * SH / 2; i++) h = (h ^ px[i]) * 16777619u;
         if (h == s_hash[k]) continue;
-        if (lock) lcd_bus_lock();
-        window(y0, y0 + SH - 1);
         if (s_strip3) {   // RGB565 (byte-swapped for the wire) out as 18-bit: R, G, B a byte each, top bits used
-            uint8_t *o = s_strip3;
+            uint8_t *o = s_wire[cur];
             for (int i = 0; i < w * SH; i++) {
-                uint16_t v = (uint16_t)((s_strip[i] >> 8) | (s_strip[i] << 8));
+                uint16_t v = (uint16_t)((px16[i] >> 8) | (px16[i] << 8));
                 uint8_t r = (uint8_t)(v >> 11), g = (uint8_t)((v >> 5) & 0x3F), b = (uint8_t)(v & 0x1F);
                 *o++ = (uint8_t)((r << 3) | (r >> 2));
                 *o++ = (uint8_t)((g << 2) | (g >> 4));
                 *o++ = (uint8_t)((b << 3) | (b >> 2));
             }
-            if (send(true, s_strip3, (size_t)w * SH * 3) == ESP_OK) s_hash[k] = h;
-        } else if (send(true, s_strip, (size_t)w * SH * 2) == ESP_OK) s_hash[k] = h;
-        if (lock) lcd_bus_unlock();
+        }
+        tx_finish();   // the strip before has left: the bus is free for this one's window
+        if (lock) lcd_bus_lock();
+        window(y0, y0 + SH - 1);
+        gpio_set_level(PIN_DC, 1);
+        memset(&s_tx, 0, sizeof(s_tx));
+        s_tx.length = n * 8;
+        s_tx.tx_buffer = s_wire[cur];
+        if (spi_device_queue_trans(s_dev, &s_tx, portMAX_DELAY) == ESP_OK) {
+            s_tx_k = k; s_tx_h = h; s_tx_lock = lock;
+            if (two) cur ^= 1;
+            else tx_finish();   // one buffer: it can't be drawn into again until sent
+        } else if (lock) lcd_bus_unlock();
     }
+    tx_finish();
 }
 
 // One frame's worth of state, gathered once.
@@ -1635,8 +1664,8 @@ static void lcd_task(void *arg) {
         render(&f, true);
         if (bl != BL_ON) { backlight(BL_ON); bl = BL_ON; }
         if (s_roost_at && now_ms() - s_roost_at >= 3000) roost_sleep();   // the nest showed for 3 s
-        // The head (crow radar on screen, nothing else to do) runs ~3x the frame rate so the sweep moves smoothly.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(alerting ? ALERT_BLINK_MS / 2 : s_head ? 40 : FRAME_MS));   // a touch wakes it early
+        // The head (crow radar on screen, nothing else to do) draws back to back so the sweep moves smoothly.
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(alerting ? ALERT_BLINK_MS / 2 : s_head ? 10 : FRAME_MS));   // a touch wakes it early
     }
 }
 
@@ -1658,6 +1687,11 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
     if (s_strip && s_panel->rgb666) {
         s_strip3 = heap_caps_malloc((size_t)s_panel->w * SH * 3, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         if (!s_strip3) { free(s_strip); s_strip = NULL; }
+    }
+    if (s_strip) {   // the wire buffers: a second one lets drawing run while the first is sent
+        s_wire[0] = s_strip3 ? (void *)s_strip3 : (void *)s_strip;
+        s_wire[1] = heap_caps_malloc((size_t)s_panel->w * SH * (s_strip3 ? 3 : 2), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!s_wire[1]) ESP_LOGW(TAG, "lcd: one strip buffer (no overlap)");
     }
     if (!s_strip) {
         ESP_LOGW(TAG, "lcd: no memory");
