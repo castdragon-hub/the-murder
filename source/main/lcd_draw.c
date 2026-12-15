@@ -2601,12 +2601,25 @@ static inline uint16_t crow_ghost(uint16_t c) {
 
 // `t` ms into the sweep, one turn every `period` ms; `lvl` 0-256 dims the whole scene (256 = full).
 // `sx, sy`: where the radar is centered (-1: on the crow, or mid-screen without him).
+// The crow radar's beam: 60 even steps a turn (6 degrees), one per frame and no faster than SWEEP_STEP_MS, so it flows
+// at the same pace whatever a frame costs instead of jumping by however much time the last frame took.
+#define SWEEP_STEPS   60
+#define SWEEP_STEP_MS 160   // 60 x 160 ms: one turn in about 10 s at most
+static int s_sweep;
+static uint32_t s_sweep_ms;
+static void sweep_frame(uint32_t now) {
+    if (now - s_sweep_ms < SWEEP_STEP_MS) return;
+    s_sweep = (s_sweep + 1) % SWEEP_STEPS;
+    s_sweep_ms = now;
+}
+
 static void crow_scene_at(uint32_t t, uint32_t period, int lvl, int sx, int sy) {
+    (void)t; (void)period;   // the beam's pace is the frame's step (sweep_frame), the same on every page
     static const uint8_t RING[8] = { 255, 210, 140, 80, 40, 18, 8, 0 };   // an echo ring's cross-section, by px
     crow_tabs();
     background();
     uint16_t ac = C_CYAN;
-    int a4 = (int)((uint64_t)(t % period) * 4096 / period);
+    int a4 = s_sweep * 4096 / SWEEP_STEPS;
 #if HAVE_CROW
     const bool art = W == 320 && H == 480;   // the art is drawn for 320x480; a 240x320 hub gets the radar alone
     const int side0 = art ? CROW_X + CROW_W * 30 / 100 : W;
@@ -2859,6 +2872,7 @@ static void xl_roost(const lcd_frame_t *f) { (void)f; background(); }
 void lcd_draw_strip(uint16_t *strip, int y0, const lcd_frame_t *f) {
     s_px = strip;
     s_y0 = y0;
+    if (y0 == 0) sweep_frame(f->now);   // a new frame: the beam moves one step
     s_th = &THEMES[f->theme < LCD_THEMES ? f->theme : 0];
     s_w = f->w;
     s_h = f->h;
