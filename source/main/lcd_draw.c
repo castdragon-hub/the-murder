@@ -2729,7 +2729,7 @@ static void murdernet_saver(const lcd_frame_t *f) {
     if (big) { ex = CROW_X + SAVER_EYE_X; ey = CROW_Y + SAVER_EYE_Y; er = 20; }
     else { ex = ox + (SAVER_EYE_X * k >> 8); ey = oy + (SAVER_EYE_Y * k >> 8); er = 18; }
 #endif
-    crow_scene_at(f->now, 10000, 256, ex, ey, C_GREEN);   // green whatever the theme; on 320x480 the crow comes with it, over the radar
+    crow_scene_at(f->now, 10000, 256, ex, ey, C_RED);   // red whatever the theme; on 320x480 the crow comes with it, over the radar
 #if HAVE_CROW
     if (!big) {   // the radar alone came at this size: lay the crow over it, scaled
         for (int y = s_y0 > oy ? s_y0 : oy; y < s_y0 + SH && y < oy + dh && y < H; y++) {
