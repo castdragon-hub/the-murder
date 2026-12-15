@@ -1937,27 +1937,27 @@ static void xl_nodes(const lcd_frame_t *f) {
 #else
     background();
 #endif
-    // "MURDER STATUS": solid gold with a glow, on a dark band so it reads over the radar (five taps on it roost)
-    int tw = text_w(&font_term, "MURDER STATUS", 3);
+    // "FLEET STATUS": solid gold with a glow, on a dark band so it reads over the radar (five taps on it roost)
+    int tw = text_w(&font_term, "FLEET STATUS", 3);
     rrect(6, 10, W - 12, 42, 10, RGB(4, 6, 14), 12);
     rrect_line(6, 10, W - 12, 42, 10, 1, C_GOLD, 6);
     static const int8_t GD[][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };   // the glow, same spacing
     for (size_t i = 0; i < sizeof(GD) / sizeof(GD[0]); i++)
-        text_ex(&font_term, (W - tw) / 2 + GD[i][0], 42 + GD[i][1], "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 2);
-    text_ex(&font_term, (W - tw) / 2, 42, "MURDER STATUS", 3, C_GOLD, C_GOLD, SOLID, 10);
+        text_ex(&font_term, (W - tw) / 2 + GD[i][0], 42 + GD[i][1], "FLEET STATUS", 3, C_GOLD, C_GOLD, SOLID, 2);
+    text_ex(&font_term, (W - tw) / 2, 42, "FLEET STATUS", 3, C_GOLD, C_GOLD, SOLID, 10);
     if (!f->st.n_nodes) {
         const int cy = 250;
-        text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, cy + 70, "LISTENING FOR CROWS", C_DIM);
-        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS MURDERNET AS IT IS HEARD", 0)) / 2, cy + 92,
-             "EVERY CROW JOINS MURDERNET AS IT IS HEARD", C_FAINT);
+        text(&font_title, (W - text_w(&font_title, "LISTENING FOR NODES", 0)) / 2, cy + 70, "LISTENING FOR NODES", C_DIM);
+        text(&font_small, (W - text_w(&font_small, "EVERY WDG NODE SHOWS UP AS IT IS HEARD", 0)) / 2, cy + 92,
+             "EVERY WDG NODE SHOWS UP AS IT IS HEARD", C_FAINT);
     } else {
         int first = f->page * 9;
         for (int i = 0; i < 9 && first + i < f->st.n_nodes; i++)
             node_tile(crow_tile, MG_X0 + (i % 3) * (MG_W + MG_GAP), MG_Y0 + (i / 3) * (MG_H + MG_GAP), MG_W, MG_H,
                       &f->st.nodes[first + i]);
         if (f->touch)
-            text(&font_small, (W - text_w(&font_small, "TAP A CROW FOR ITS DETAILS", 0)) / 2, 456,
-                 "TAP A CROW FOR ITS DETAILS", C_FAINT);
+            text(&font_small, (W - text_w(&font_small, "TAP A NODE FOR ITS DETAILS", 0)) / 2, 456,
+                 "TAP A NODE FOR ITS DETAILS", C_FAINT);
     }
     xl_dots(f, 471);
     hub_gps(f, 475);
@@ -2112,7 +2112,7 @@ char lcd_rename_key(int x, int y, int w) {
 static void xl_rename(const lcd_frame_t *f) {
     const lcd_node_t *n = &f->edit;
     uint16_t c = crow_color(n->type);
-    murder_banner(f, c, "RENAME CROW", true);
+    murder_banner(f, c, "RENAME NODE", true);
 
     // The field: six boxes, the cursor's blinking
     int len = (int)strlen(f->edit_buf);
@@ -2214,7 +2214,7 @@ static void xl_coverage(const lcd_frame_t *f) {
     for (int i = 0; i < 28; i++)
         xl_cover_cell(16 + (i % 7) * 42, 246 + (i / 7) * 38, 38, 32, CH[14 + i], f->st.cover[14 + i], 14 + i == f->cur);
 
-    text(&font_small, 14, 442, "LIT = A CROW SWEEPS IT  |  RED = MISSED", C_FAINT);
+    text(&font_small, 14, 442, "LIT = A NODE SWEEPS IT  |  RED = MISSED", C_FAINT);
     text_r(&font_small, W - 10, 456, f->version, C_FAINT);
     xl_dots(f, 471);
 }
@@ -2275,12 +2275,12 @@ static void iss_splash(const lcd_frame_t *f) {
     if (sm) {
         snprintf(line, sizeof(line), "%s  |  %s", a, b);
         text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 22, line, G2);
-        snprintf(line, sizeof(line), "%s  |  TAP FOR CROWS", c);
+        snprintf(line, sizeof(line), "%s  |  TAP FOR NODES", c);
         text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 40, line, RGB(90, 160, 120));
     } else {
         snprintf(line, sizeof(line), "%s  |  %s  |  %s", a, b, c);
         text(&font_small, (W - text_w(&font_small, line, 0)) / 2, ty + 28, line, G2);
-        text(&font_small, (W - text_w(&font_small, "TAP TO SEE THE CROWS", 0)) / 2, ty + 52, "TAP TO SEE THE CROWS",
+        text(&font_small, (W - text_w(&font_small, "TAP TO SEE THE NODES", 0)) / 2, ty + 52, "TAP TO SEE THE NODES",
              RGB(90, 160, 120));
     }
     xl_dots(f, sm ? 312 : 471);
@@ -2341,12 +2341,12 @@ static void sm_nodes(const lcd_frame_t *f) {
     // The gold "Murder Status" title bar (five taps on it roost the hub)
     rrect(4, 4, W - 8, 28, 8, C_GOLD, 3);
     rrect_line(4, 4, W - 8, 28, 8, 1, C_GOLD, 12);
-    int tw = text_w(&font_title, "MURDER STATUS", 2);
-    text_ex(&font_title, (W - tw) / 2, 25, "MURDER STATUS", 2, C_GOLD, C_GOLD, SOLID, 11);
+    int tw = text_w(&font_title, "FLEET STATUS", 2);
+    text_ex(&font_title, (W - tw) / 2, 25, "FLEET STATUS", 2, C_GOLD, C_GOLD, SOLID, 11);
     if (!f->st.n_nodes) {
-        text(&font_title, (W - text_w(&font_title, "LISTENING FOR CROWS", 0)) / 2, 160, "LISTENING FOR CROWS", C_DIM);
-        text(&font_small, (W - text_w(&font_small, "EVERY CROW JOINS MURDERNET", 0)) / 2, 182,
-             "EVERY CROW JOINS MURDERNET", C_FAINT);
+        text(&font_title, (W - text_w(&font_title, "LISTENING FOR NODES", 0)) / 2, 160, "LISTENING FOR NODES", C_DIM);
+        text(&font_small, (W - text_w(&font_small, "EVERY WDG NODE, AS HEARD", 0)) / 2, 182,
+             "EVERY WDG NODE, AS HEARD", C_FAINT);
         text(&font_small, (W - text_w(&font_small, "AS IT IS HEARD", 0)) / 2, 198, "AS IT IS HEARD", C_FAINT);
     } else {
         int first = f->page * 6;
@@ -2423,7 +2423,7 @@ static void sm_detail(const lcd_frame_t *f) {
 static void sm_rename(const lcd_frame_t *f) {
     const lcd_node_t *n = &f->edit;
     uint16_t c = crow_color(n->type);
-    sm_banner(f, c, "RENAME CROW");
+    sm_banner(f, c, "RENAME NODE");
 
     int len = (int)strlen(f->edit_buf);
     const int bw = 30, bg = 5, bx0 = (W - (CROW_NICK * bw + (CROW_NICK - 1) * bg)) / 2, by = 38;
@@ -2514,7 +2514,7 @@ static void sm_info(const lcd_frame_t *f) {
     snprintf(b, sizeof(b), "%luh %02lum", (unsigned long)(up / 3600), (unsigned long)((up / 60) % 60));
     reg_row(y, "UPTIME", b, C_WHITE); y += 22;
     snprintf(b, sizeof(b), "%u", (unsigned)st->n_nodes);
-    reg_row(y, "CROWS HEARD", b, C_GOLD); y += 22;
+    reg_row(y, "NODES HEARD", b, C_GOLD); y += 22;
     if (st->dash_ssid[0]) {
         reg_row(y, "DASH WI-FI", st->dash_ssid, C_WHITE); y += 22;
         reg_row(y, "DASH PASS", st->dash_pass, C_GOLD); y += 22;

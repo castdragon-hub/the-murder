@@ -5871,7 +5871,10 @@ static void nw_update(const struct ble_gap_disc_desc *d) {
     if (f.mfg_data && f.mfg_data_len >= 2 + 14 && f.mfg_data[0] == 0xFF && f.mfg_data[1] == 0xFF &&
         f.mfg_data[2] == 'I' && f.mfg_data[3] == 'S' && f.mfg_data[4] == 'S') iss = f.mfg_data + 2;
     bool named = f.name && f.name_len >= 16 && !memcmp(f.name, "WardriveESP-", 12);
-    if (!ext && !st && !named && !iss) return;   // not one of ours
+    // MurderNet is a WDG Wars monitor: its tiles are the WDG nodes (wdg_watch). The only Bluetooth board it still shows
+    // is the ISS tracker; WardriveESP crows are ignored.
+    (void)ext; (void)st; (void)named;
+    if (!iss) return;
     uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&s_nw_mux);
     nw_node_t *n = NULL, *old = &s_nw[0];

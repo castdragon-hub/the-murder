@@ -1,40 +1,46 @@
 # MurderNet
 
-MurderNet is by [castdragon-hub](https://github.com/castdragon-hub), a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveESP) by RocketGod. It adds a **hub**:
-a Freenove ESP32-S3 Display 4.0" that doesn't scan itself. It listens to the scanning nodes over Bluetooth and shows
-them all at once. Every node is a **crow**; together they're the murder.
+MurderNet is by [castdragon-hub](https://github.com/castdragon-hub), a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveESP) by RocketGod.
+It is a **monitor for a WDG Wars fleet** ([wdgwars.pl](https://wdgwars.pl), LOCOSP's WDGWMarauderV8 core and ESP32-C5
+nodes). Flash it on a screen board and it finds the fleet on its own: it listens to the nodes' ESP-NOW traffic on the
+fleet's channel and shows every node at once. It never transmits to the fleet, needs no fleet key and doesn't join;
+adopting, configuring and flashing nodes stays with the WDG core.
 
-A second hub board works too: the **ThingPulse Color Kit Grande** (ESP32-WROVER, 3.5" 320x480 ILI9488, FT6236 touch).
-Build it with `idf.py -B build-esp32 -DIDF_TARGET=esp32 -DSDKCONFIG=sdkconfig.esp32 build`; it finds itself at boot
-(or send `board thingpulse_grande`). The hub's background is a pencil crow skull over the radar.
-
-Two "Cheap Yellow Display" boards are hubs too, each with its own build (a CYD has no chip that identifies it):
-- **CYD 2.8"** (ESP32-2432S028, 240x320 ILI9341, XPT2046 touch): the hub's pages laid out for the smaller screen, six
-  crows to a page (2 across, 3 down), and the radar without the crow art.
-- **CYD 3.5"** (ESP32-3248S035, 320x480 ST7796): the same screens as the other hubs. Works with the resistive (R,
-  XPT2046) and capacitive (C, GT911) models.
+The monitor boards, each with its own build:
+- **ThingPulse Color Kit Grande** (ESP32-WROVER, 3.5" 320x480 ILI9488, FT6236 touch). It finds itself at boot (or send
+  `board thingpulse_grande`). Its background is a pencil crow skull over the radar.
+- **Freenove ESP32-S3 Display 4.0"** (320x480).
+- **CYD 2.8"** (ESP32-2432S028, 240x320 ILI9341, XPT2046 touch): the pages laid out for the smaller screen, six tiles
+  to a page (2 across, 3 down), and the radar without the crow art.
+- **CYD 3.5"** (ESP32-3248S035, 320x480 ST7796): the same screens as the Grande. Works with the resistive (R, XPT2046)
+  and capacitive (C, GT911) models.
+- **Marauder 4-in-1 v2's screen ESP32** (240x320 ILI9341, XPT2046), build `marauder-v6`.
 
 CYD batches differ: if the colors look inverted, send `lcd invert on` over USB; if taps land in the wrong place, use
 `lcd flip x|y|xy` and add `swap` if the axes are crossed. Both settings are saved.
 
-What the hub adds:
-- **Murder Status:** a 3x3 grid of crow tiles per page (swipe for more), over a dark radar sweep. Each tile shows the
-  crow's nickname, its count, the band it's searching, temperature and signal. Dropped crows stay on screen, dimmed.
-- **Crow colors by type:** 2.4 GHz yellow, 5 GHz blue, dual-band green, mesh (Wi-Fi radar) orange, Bluetooth purple,
-  ISS tracker gold (reserved), unknown gray.
-- **Crow details and renaming:** tap a crow for its details; RENAME gives it a nickname of up to 6 characters, kept on
-  the hub by the crow's MAC address (also `nodename <id> <name>` from the console).
-- **ISS overhead:** when the ISS tracker crow (a Raspberry Pi sending the `WD-ISS` beacon) says the station is passing,
-  the grid shows the ISS over a green radar with the downlink, the pass's max elevation and the packets heard. A tap
-  puts it away for that pass.
-- **Master log on microSD:** with a card in (FAT32; 512 MB is plenty), the hub writes `murder/log_<n>.txt`, one CSV
-  line per event: a crow joining, dropping or coming back, a snapshot of every live crow each 30 s (count, band,
-  signal, temperature, battery), renames and ISS pass states. Freenove 4.0 (SDMMC slot) and both CYDs (SPI slot); the
-  Grande has no slot. A card put in later is found within a minute; `hublog` over USB shows the file.
-- **Coverage page:** every 2.4 and 5 GHz channel, lit when some crow sweeps it.
-- **Fleet alarm:** a crow lost, stopped, low on battery or hot.
-- **Wi-Fi dashboard:** network `TheMurder`, `http://192.168.4.1`. Each hub makes its own random password on first boot;
-  it's on the board page (or `dash` in the console). Change it with `dash pass <new>`.
+What the monitor shows:
+- **Fleet grid:** a 3x3 grid of node tiles per page (swipe for more), over a dark radar sweep; the core first, then its
+  nodes. Each tile shows the node's nickname, the frames heard from it, its role (CORE, FLEET or JOINING), the chip
+  temperature from its status beacon, and signal. Dropped nodes stay on screen, dimmed.
+- **Node details and renaming:** tap a node for its details; RENAME gives it a nickname of up to 6 characters, kept on
+  the monitor by the node's MAC address (the node itself is not changed).
+- **Coverage page:** every 2.4 and 5 GHz channel, lit when a node's wardrive records came from it in the last minute or
+  two (read from the records the nodes send their core).
+- **Fleet alarm:** a node lost or running hot.
+- **Fleet channel:** the monitor listens on channel 1 by default; `wdg ch <n>` sets the fleet's control channel (saved),
+  `wdg` lists what it hears.
+- **ISS overhead:** when the ISS tracker (a Raspberry Pi sending the `WD-ISS` Bluetooth beacon) says the station is
+  passing, the grid shows the ISS over a green radar with the downlink, the pass's max elevation and the packets heard.
+  A tap puts it away for that pass.
+- **Event log on microSD:** with a card in (FAT32), the monitor writes `murder/log_<n>.txt`, one CSV line per event:
+  a node joining, dropping or coming back, a snapshot of every live node each 30 s, renames and ISS pass states.
+  Freenove 4.0 (SDMMC slot) and both CYDs (SPI slot); the Grande has no slot. A card put in later is found within a
+  minute; `hublog` over USB shows the file. This is an event log, not a wardrive file.
+- **Wi-Fi dashboard:** network `TheMurder`, `http://192.168.4.1`. Each monitor makes its own random password on first
+  boot; it's on the board page (or `dash` in the console). Change it with `dash pass <new>`.
+- **Screensaver:** after a minute untouched, the crow over the radar with a pulsing red eye; a tap wakes it, alerts
+  break through.
 - **Roost:** tap the title five times to show the nest and battery screen, then sleep; BOOT wakes it. Hold the screen
   5 s to go dark.
 
