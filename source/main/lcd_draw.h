@@ -51,6 +51,8 @@ int lcd_node_slot(int x, int y, int w);
 int lcd_murder_per_page(int w);
 /// The hub info page's SCREEN row (a tap there flips the screen): its text baseline.
 int lcd_info_rot_y(int w);
+/// The hub board page's GPS row (tap: the next RX pin), baseline y.
+int lcd_info_gps_y(int w);
 /// The hub's title bar: taps above this roost.
 int lcd_title_h(int w);
 /// Crow pages for n crows (at least 1).

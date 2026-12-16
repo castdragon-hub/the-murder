@@ -89,6 +89,7 @@ typedef struct {
     bool     gps;            // a GPS module is talking to this board
     bool     gps_fix;        // it has had a valid fix in the last 5 s
     uint8_t  gps_sats;       // satellites in that fix
+    int8_t   gps_rx;         // the pin the GPS is read on, -1 = GPS off
 } lcd_status_t;
 #define LCD_ISS_NONE       0xFF
 #define LCD_ISS_IDLE       0
@@ -139,7 +140,8 @@ bool lcd_probe_mv6(void);
 bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
 /// settings follow too.
-typedef enum { LCD_TOUCH_DISMISS, LCD_TOUCH_STEALTH, LCD_TOUCH_THEME, LCD_TOUCH_ROOST, LCD_TOUCH_ROTATE } lcd_touch_ev_t;
+typedef enum { LCD_TOUCH_DISMISS, LCD_TOUCH_STEALTH, LCD_TOUCH_THEME, LCD_TOUCH_ROOST, LCD_TOUCH_ROTATE,
+               LCD_TOUCH_GPS } lcd_touch_ev_t;   // GPS: the board page's GPS row, the next RX pin
 /// Color themes (the 320x480 screens): 0 is the stock cyan look. The firmware saves the choice.
 #define LCD_THEMES 5
 void lcd_set_theme(int t);

@@ -19,6 +19,8 @@ uint32_t hublog_lines(void) { return 0; }
 uint32_t hublog_dropped(void) { return 0; }
 void hublog_printf(const char *fmt, ...) { (void)fmt; }
 bool hublog_rotate(void) { return false; }
+bool hublog_csv(const char *row) { (void)row; return false; }
+const char *hublog_csv_file(void) { return ""; }
 #else
 
 #include <dirent.h>
@@ -47,6 +49,7 @@ static const char *TAG = "WardriveESP";
 #define DIRNAME  HUBLOG_DIR
 #define HL_LINE 160
 #define Q_LEN    32
+#define CQ_LEN   24      // WiGLE CSV rows waiting for the card
 #define RETRY_MS 60000   // no card: look again a minute later (a card put in after boot)
 #define SYNC_MS  5000    // lines reach the card at least this often
 
@@ -62,6 +65,9 @@ static char s_path[40];
 static char s_header[120] = "MurderNet hub";
 static volatile uint32_t s_lines, s_dropped;
 static volatile uint32_t s_in_file;              // lines in the open file
+static QueueHandle_t s_cq;                       // WiGLE CSV rows
+static FILE *s_cf;                               // the open WiGLE CSV, NULL until its first row
+static char s_cpath[40];
 static volatile uint32_t s_rot_req, s_rot_done;  // hublog_rotate() asks, the writer task answers
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -109,6 +115,8 @@ static bool mount(void) {
 
 static void unmount(void) {
     if (s_f) { fclose(s_f); s_f = NULL; }
+    if (s_cf) { fclose(s_cf); s_cf = NULL; }
+    s_cpath[0] = 0;
     s_ready = false;
     if (s_card) { esp_vfs_fat_sdcard_unmount(MOUNT, s_card); s_card = NULL; }
     s_path[0] = 0;
@@ -139,15 +147,49 @@ static bool open_log(void) {
     return true;
 }
 
+// The WiGLE CSV: wigle_<n>.csv, one past the highest on the card (shared ones, .csv.up, count too).
+static bool open_csv(void) {
+    int top = 0;
+    DIR *d = opendir(DIRNAME);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            int n;
+            if (sscanf(e->d_name, "wigle_%d", &n) == 1 && n > top) top = n;
+        }
+        closedir(d);
+    }
+    snprintf(s_cpath, sizeof(s_cpath), DIRNAME "/wigle_%03d.csv", top + 1);
+    s_cf = fopen(s_cpath, "a");
+    if (!s_cf) { ESP_LOGW(TAG, "hublog: can't open %s", s_cpath); s_cpath[0] = 0; return false; }
+    fprintf(s_cf, "WigleWifi-1.6,appRelease=MurderNet,model=MurderNet hub,release=1,device=MurderNet,display=,"
+                  "board=ESP32,brand=MurderNet,star=Sol,body=3,subBody=0\n"
+                  "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,"
+                  "AccuracyMeters,RCOIs,MfgrId,Type\n");
+    ESP_LOGI(TAG, "hublog: WiGLE rows to %s", s_cpath);
+    return true;
+}
+
+/// Every queued WiGLE row onto the card. False when the card stopped answering.
+static bool drain_csv(char *row) {
+    while (xQueueReceive(s_cq, row, 0) == pdTRUE) {
+        if (!s_cf && !open_csv()) return false;
+        if (fputs(row, s_cf) < 0 || fputc('\n', s_cf) == EOF) return false;
+    }
+    return true;
+}
+
 static void task(void *arg) {
     (void)arg;
     static char line[HL_LINE];
+    static char row[HUBLOG_CSV_LINE];
     uint32_t next_try = now_ms() + 3000, last_sync = now_ms();
     bool dirty = false;
     for (;;) {
         if (!s_ready) {
             // No card: drop what queues up, look again now and then
             while (xQueueReceive(s_q, line, 0) == pdTRUE) s_dropped++;
+            while (xQueueReceive(s_cq, row, 0) == pdTRUE) {}
             if ((int32_t)(now_ms() - next_try) >= 0) {
                 next_try = now_ms() + RETRY_MS;
                 if (mount()) {
@@ -164,6 +206,8 @@ static void task(void *arg) {
                 if (fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF) break;
                 s_lines++; s_in_file++;
             }
+            if (!drain_csv(row)) { unmount(); next_try = now_ms() + 2000; s_rot_done = s_rot_req; continue; }
+            if (s_cf) { fclose(s_cf); s_cf = NULL; s_cpath[0] = 0; }   // the next row starts the next file
             if (s_in_file) {
                 fclose(s_f); s_f = NULL;
                 if (!open_log()) { unmount(); next_try = now_ms() + 2000; }
@@ -183,10 +227,19 @@ static void task(void *arg) {
             s_in_file++;
             dirty = true;
         }
+        if (uxQueueMessagesWaiting(s_cq)) {
+            if (!drain_csv(row)) {
+                ESP_LOGW(TAG, "hublog: WiGLE write failed, card gone?");
+                unmount();
+                next_try = now_ms() + 2000;
+                continue;
+            }
+            dirty = true;
+        }
         if (dirty && now_ms() - last_sync >= SYNC_MS) {
             last_sync = now_ms();
             dirty = false;
-            if (fflush(s_f) != 0 || fsync(fileno(s_f)) != 0) {
+            if (fflush(s_f) != 0 || fsync(fileno(s_f)) != 0 || (s_cf && (fflush(s_cf) != 0 || fsync(fileno(s_cf)) != 0))) {
                 ESP_LOGW(TAG, "hublog: sync failed, card gone?");
                 unmount();
                 next_try = now_ms() + 2000;
@@ -198,7 +251,8 @@ static void task(void *arg) {
 static void start(void) {
     if (s_q) return;
     s_q = xQueueCreate(Q_LEN, HL_LINE);
-    if (!s_q || xTaskCreate(task, "hublog", 4096, NULL, 1, NULL) != pdPASS) {
+    s_cq = xQueueCreate(CQ_LEN, HUBLOG_CSV_LINE);
+    if (!s_q || !s_cq || xTaskCreate(task, "hublog", 4096, NULL, 1, NULL) != pdPASS) {
         ESP_LOGW(TAG, "hublog: no memory");
         s_slot = SLOT_NONE;
     }
@@ -223,6 +277,15 @@ bool hublog_ready(void) { return s_ready; }
 const char *hublog_file(void) { return s_ready ? s_path : ""; }
 uint32_t hublog_lines(void) { return s_lines; }
 uint32_t hublog_dropped(void) { return s_dropped; }
+
+bool hublog_csv(const char *row) {
+    if (!s_cq || !s_ready) return false;
+    char r[HUBLOG_CSV_LINE];
+    snprintf(r, sizeof(r), "%s", row);
+    return xQueueSend(s_cq, r, 0) == pdTRUE;
+}
+
+const char *hublog_csv_file(void) { return s_ready && s_cf ? s_cpath : ""; }
 
 bool hublog_rotate(void) {
     if (!s_q || !s_ready) return false;

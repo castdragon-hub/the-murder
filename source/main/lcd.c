@@ -803,8 +803,10 @@ static void touch_task(void *arg) {
                 if (k >= 0 && k < s_head_nodes) { s_renaming = false; s_edit_take = true; s_zoom = (int8_t)k; }
             } else if (s_head && s_page == s_pages - 1) {       // the head's board page: the next color theme
                 int sy = s_tp_flip_y ? PH - 1 - y0 : y0;
-                const int ry = lcd_info_rot_y(PW);
-                if (LCD_HUB_SMALL(PW) ? sy >= ry - 16 && sy < ry + 6 : sy >= ry - 24 && sy < ry + 16) {   // its SCREEN row: flip the screen
+                const int ry = lcd_info_rot_y(PW), gy = lcd_info_gps_y(PW);
+                if (LCD_HUB_SMALL(PW) ? sy >= gy - 16 && sy < gy + 6 : sy >= gy - 24 && sy < gy + 8) {   // its GPS row: the next pin
+                    if (s_touch_fn) s_touch_fn(LCD_TOUCH_GPS);
+                } else if (LCD_HUB_SMALL(PW) ? sy >= ry - 16 && sy < ry + 6 : sy >= ry - 24 && sy < ry + 16) {   // its SCREEN row: flip the screen
                     if (s_touch_fn) s_touch_fn(LCD_TOUCH_ROTATE);
                     else lcd_set_rotate(!s_rot180);
                 } else if (s_touch_fn) s_touch_fn(LCD_TOUCH_THEME);
@@ -1502,6 +1504,7 @@ static void gather(lcd_frame_t *f, uint32_t now) {
     f->w = s_panel->w;
     f->h = s_panel->h;
     f->st.batt_pct = -1;
+    f->st.gps_rx = -1;
     if (s_fill) s_fill(&f->st);
     f->now = now;
     f->t0 = s_t0;

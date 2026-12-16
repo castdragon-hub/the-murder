@@ -13,6 +13,8 @@ void hublog_start_sdmmc(int clk, int cmd, int d0);
 void hublog_start_spi(int sck, int miso, int mosi, int cs);
 /// The folder the logs go to on the card (Murder Sync shares the files in it with the Companion app).
 #define HUBLOG_DIR "/hub/murder"
+/// Longest WiGLE CSV row hublog_csv() takes, with its terminating NUL.
+#define HUBLOG_CSV_LINE 200
 
 /// `header` goes first in each new file (board, firmware).
 void hublog_set_header(const char *header);
@@ -28,3 +30,8 @@ void hublog_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /// Close the log being written and start the next one (Murder Sync's ROTATE), so every other file is complete. Waits
 /// up to 2 s for the writer task. Nothing happens when the open file has no lines yet. False without a card.
 bool hublog_rotate(void);
+/// Queue one WiGLE CSV row (no newline) for HUBLOG_DIR/wigle_<n>.csv, opened with its WigleWifi-1.6 header at the first
+/// row after boot or a rotate. Never blocks. False without a card or when the queue is full.
+bool hublog_csv(const char *row);
+/// The WiGLE CSV being written ("" = none open).
+const char *hublog_csv_file(void);

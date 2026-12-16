@@ -170,10 +170,13 @@ static bool ends_with(const char *s, const char *tail) {
 }
 
 /// The file being written, by name only ("" = none).
-static const char *active(void) {
-    const char *p = hublog_file();
+static const char *base(const char *p) {
     const char *s = strrchr(p, '/');
     return s ? s + 1 : p;
+}
+static bool is_active(const char *name) {
+    const char *a = base(hublog_file()), *c = base(hublog_csv_file());
+    return (a[0] && !strcmp(name, a)) || (c[0] && !strcmp(name, c));
 }
 
 static void path_of(char *out, size_t sz, const char *name) { snprintf(out, sz, HUBLOG_DIR "/%s", name); }
@@ -182,12 +185,11 @@ static void cmd_list(void) {
     if (!hublog_ready()) { line("ERR no card"); return; }
     DIR *d = opendir(HUBLOG_DIR);
     if (!d) { line("ERR no log folder"); return; }
-    const char *act = active();
     struct dirent *e;
     char p[300];
     while ((e = readdir(d)) && !s_abort) {
         if (!ends_with(e->d_name, ".csv") && !ends_with(e->d_name, ".txt")) continue;
-        if (!strcmp(e->d_name, act)) continue;
+        if (is_active(e->d_name)) continue;
         path_of(p, sizeof(p), e->d_name);
         struct stat st;
         if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) continue;
@@ -232,7 +234,7 @@ static void cmd_get(char *arg) {
 
 static void cmd_mark(const char *arg) {
     if (!safe_name(arg)) { line("ERR bad name"); return; }
-    if (!strcmp(arg, active())) { line("ERR file is being written"); return; }
+    if (is_active(arg)) { line("ERR file is being written"); return; }
     char from[300], to[304];
     path_of(from, sizeof(from), arg);
     snprintf(to, sizeof(to), "%s.up", from);

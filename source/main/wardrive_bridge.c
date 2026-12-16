@@ -78,6 +78,7 @@
 #include "sdrun.h"
 #include "hublog.h"
 #include "murdersync.h"
+#include "wiglelog.h"
 #include "wdg_watch.h"
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "esp_private/esp_modem_clock.h"
@@ -927,6 +928,64 @@ static const struct { int rx, baud; } GPS_TRY[] = {
 #endif
 };
 
+// The GPS pins chosen on the board (`gps pins`, or the hub's board page): saved as gpsrx / gpstx / gpsbd.
+// rx -2 = not chosen (the build's pin, probed as before), -1 = GPS off. baud 0 = find it (9600, 115200, 38400, 57600).
+static int8_t s_gps_cfg_rx = -2, s_gps_cfg_tx = -1;
+static uint32_t s_gps_cfg_baud = 0;
+static volatile bool s_gps_repin;      // the task picks the new pins up on its next read
+static volatile int s_gps_rx_now = -1; // the pin being read now, -1 = none
+static volatile int s_gps_baud_now;
+
+static void gps_cfg_load(void) {
+    nvs_handle_t h;
+    s_gps_cfg_rx = -2; s_gps_cfg_tx = -1; s_gps_cfg_baud = 0;
+    if (nvs_open("iosesp", NVS_READONLY, &h) != ESP_OK) return;
+    int8_t v;
+    uint32_t b;
+    if (nvs_get_i8(h, "gpsrx", &v) == ESP_OK) s_gps_cfg_rx = v;
+    if (nvs_get_i8(h, "gpstx", &v) == ESP_OK) s_gps_cfg_tx = v;
+    if (nvs_get_u32(h, "gpsbd", &b) == ESP_OK) s_gps_cfg_baud = b;
+    nvs_close(h);
+}
+static void gps_cfg_save(void) {
+    nvs_handle_t h;
+    if (nvs_open("iosesp", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_i8(h, "gpsrx", s_gps_cfg_rx);
+    nvs_set_i8(h, "gpstx", s_gps_cfg_tx);
+    nvs_set_u32(h, "gpsbd", s_gps_cfg_baud);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static bool board_gps_reserved(int g);
+/// A pin a GPS may be wired to on this board: a real GPIO, not the flash, PSRAM or console UART, and not used by the
+/// board's own screen, touch, card or LED. `out`: it must drive (TX) too, not just listen.
+static bool gps_pin_ok(int g, bool out) {
+    if (g < 0 || !GPIO_IS_VALID_GPIO(g) || (out && !GPIO_IS_VALID_OUTPUT_GPIO(g)) || board_pin_busy(g)) return false;
+#if CONFIG_IDF_TARGET_ESP32
+    if ((g >= 6 && g <= 11) || g == 1 || g == 3) return false;   // flash; the console's UART0
+#if CONFIG_SPIRAM
+    if (g == 16 || g == 17) return false;                         // the WROVER's PSRAM
+#endif
+    if (board_gps_reserved(g)) return false;                      // the Grande's battery divider, a CYD's microSD
+#elif CONFIG_IDF_TARGET_ESP32S3
+    if ((g >= 26 && g <= 32) || g == 19 || g == 20 || g == 43 || g == 44) return false;   // flash/PSRAM, USB, console
+#endif
+    return true;
+}
+
+// The pins a tap on the board page steps through, in this order (each one only if gps_pin_ok here): the CYDs' CN1 /
+// P3 header first, then the other free pins.
+static const int8_t GPS_CAND[] = {
+#if CONFIG_IDF_TARGET_ESP32
+    22, 27, 35, 26, 25, 33, 21, 13, 14, 12, 4, 34, 36, 39, 16, 17, 32,
+#elif CONFIG_IDF_TARGET_ESP32S3
+    4, 5, 7, 8, 2, 14, 17, 21, 1, 3,
+#else
+    CONFIG_WARDRIVEESP_GPS_RX_GPIO,
+#endif
+};
+
 /// A GPS module streams NMEA ("$G…") from power-up, fix or not.
 static bool gps_listen(uart_port_t port, int rx, int baud, uint32_t ms) {
     uart_set_baudrate(port, (uint32_t)baud);
@@ -940,6 +999,14 @@ static bool gps_listen(uart_port_t port, int rx, int baud, uint32_t ms) {
         for (int i = 0; i < n; i++) { if (prev == '$' && buf[i] == 'G') return true; prev = (char)buf[i]; }
     }
     return false;
+}
+
+/// The chosen baud, or the first common one the module answers at (9600 if none does yet).
+static int gps_pick_baud(uart_port_t port, int rx) {
+    if (s_gps_cfg_baud) return (int)s_gps_cfg_baud;
+    static const int TRY[] = { 9600, 115200, 38400, 57600 };
+    for (size_t i = 0; i < sizeof(TRY) / sizeof(TRY[0]); i++) if (gps_listen(port, rx, TRY[i], 1500)) return TRY[i];
+    return 9600;
 }
 
 static void gps_task(void *arg) {
@@ -957,12 +1024,27 @@ static void gps_task(void *arg) {
     uart_param_config(port, &cfg);
     int tx = CONFIG_WARDRIVEESP_GPS_TX_GPIO, rx = -1, baud = CONFIG_WARDRIVEESP_GPS_BAUD;
     const bool awok = board_gps14();
-    if (awok) {
+    gps_cfg_load();
+    if (s_gps_cfg_rx == -1) {   // turned off on this board
+        ESP_LOGI(TAG, "GPS: off (gps pins)");
+        uart_driver_delete(port);
+        s_gps_rx_now = -1;
+        s_gps_task = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
+    if (s_gps_cfg_rx >= 0) {   // pins chosen on the board: no probing elsewhere
+        rx = s_gps_cfg_rx;
+        tx = s_gps_cfg_tx;
+        baud = gps_pick_baud(port, rx);
+        ESP_LOGI(TAG, "GPS: chosen pins RX %d TX %d @ %d baud", rx, tx, baud);
+    }
+    if (awok && rx < 0) {
         static const int AWOK_BAUD[] = { 115200, 9600 };
         for (size_t i = 0; i < 2 && rx < 0; i++)
             if (gps_listen(port, AWOK_GPS_RX, AWOK_BAUD[i], 2500)) { rx = AWOK_GPS_RX; baud = AWOK_BAUD[i]; }
     }
-    for (size_t i = 0; i < sizeof(GPS_TRY) / sizeof(GPS_TRY[0]) && rx < 0 && !awok; i++) {
+    for (size_t i = 0; i < sizeof(GPS_TRY) / sizeof(GPS_TRY[0]) && rx < 0 && !awok && s_gps_cfg_rx < 0; i++) {
         if (board_pin_busy(GPS_TRY[i].rx)) continue;
         if (gps_listen(port, GPS_TRY[i].rx, GPS_TRY[i].baud, 2500)) { rx = GPS_TRY[i].rx; baud = GPS_TRY[i].baud; }
         else if (GPS_TRY[i].rx != CONFIG_WARDRIVEESP_GPS_RX_GPIO) gpio_reset_pin(GPS_TRY[i].rx);
@@ -970,8 +1052,10 @@ static void gps_task(void *arg) {
     if (rx >= 0) {
         ESP_LOGI(TAG, "GPS: NMEA on GPIO %d @ %d baud", rx, baud);   // gps=1 in WD:CAPS once it has a fix, as always
     } else if (board_pin_busy(CONFIG_WARDRIVEESP_GPS_RX_GPIO)) {
-        ESP_LOGI(TAG, "GPS: GPIO %d belongs to this board's own hardware, GPS off", CONFIG_WARDRIVEESP_GPS_RX_GPIO);
+        ESP_LOGI(TAG, "GPS: GPIO %d belongs to this board's own hardware, GPS off (choose pins: gps pins <rx> [tx])",
+                 CONFIG_WARDRIVEESP_GPS_RX_GPIO);
         uart_driver_delete(port);
+        s_gps_rx_now = -1;
         s_gps_task = NULL;
         vTaskDelete(NULL);
         return;
@@ -982,10 +1066,33 @@ static void gps_task(void *arg) {
     }
     uart_set_baudrate(port, (uint32_t)baud);
     uart_set_pin(port, tx >= 0 ? tx : UART_PIN_NO_CHANGE, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    s_gps_rx_now = rx; s_gps_baud_now = baud;
     char line[128]; int li = 0;
     uint8_t buf[128];
     uint32_t last_emit = 0;
     for (;;) {
+        if (s_gps_repin) {   // new pins chosen: move to them, or stop
+            s_gps_repin = false;
+            gps_cfg_load();
+            if (rx >= 0 && rx != s_gps_cfg_rx && !board_pin_busy(rx)) gpio_reset_pin(rx);
+            if (tx >= 0 && tx != s_gps_cfg_tx && !board_pin_busy(tx)) gpio_reset_pin(tx);
+            s_gps_talking = false; s_gps_fix_ms = 0; li = 0;
+            if (s_gps_cfg_rx == -1 || (s_gps_cfg_rx == -2 && board_pin_busy(CONFIG_WARDRIVEESP_GPS_RX_GPIO))) {
+                ESP_LOGI(TAG, "GPS: off (gps pins)");
+                uart_driver_delete(port);
+                s_gps_rx_now = -1;
+                s_gps_task = NULL;
+                vTaskDelete(NULL);
+                return;
+            }
+            rx = s_gps_cfg_rx >= 0 ? s_gps_cfg_rx : CONFIG_WARDRIVEESP_GPS_RX_GPIO;
+            tx = s_gps_cfg_rx >= 0 ? s_gps_cfg_tx : CONFIG_WARDRIVEESP_GPS_TX_GPIO;
+            baud = gps_pick_baud(port, rx);
+            uart_set_baudrate(port, (uint32_t)baud);
+            uart_set_pin(port, tx >= 0 ? tx : UART_PIN_NO_CHANGE, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+            s_gps_rx_now = rx; s_gps_baud_now = baud;
+            ESP_LOGI(TAG, "GPS: now RX %d TX %d @ %d baud", rx, tx, baud);
+        }
         int n = uart_read_bytes(port, buf, sizeof(buf), pdMS_TO_TICKS(200));
         for (int i = 0; i < n; i++) {
             char c = (char)buf[i];
@@ -3020,6 +3127,66 @@ static void cmd_roost(void) {
     roost_now();
 }
 
+/// New GPS pins saved: the running task moves to them, or a stopped one starts again.
+static void gps_apply(void) {
+#if CONFIG_WARDRIVEESP_GPS_ENABLE
+    if (s_gps_task) s_gps_repin = true;
+    else if (s_gps_cfg_rx != -1) xTaskCreate(gps_task, "wd_gps", 6144, NULL, 4, &s_gps_task);
+#endif
+}
+
+/// The board page's GPS row: OFF, then each pin a GPS may use here, round again.
+static void gps_tap_next(void) {
+    int cur = s_gps_cfg_rx == -1 ? -1 : s_gps_rx_now, n = (int)sizeof(GPS_CAND), at = -1;
+    for (int i = 0; i < n; i++) if (GPS_CAND[i] == cur) { at = i; break; }
+    int next = -1;
+    for (int i = (cur < 0 ? 0 : at + 1); i < n; i++) if (gps_pin_ok(GPS_CAND[i], false)) { next = GPS_CAND[i]; break; }
+    if (cur >= 0 && at < 0) for (int i = 0; i < n; i++) if (gps_pin_ok(GPS_CAND[i], false)) { next = GPS_CAND[i]; break; }
+    s_gps_cfg_rx = (int8_t)next;
+    if (next < 0 || s_gps_cfg_tx == next) s_gps_cfg_tx = -1;
+    gps_cfg_save();
+    gps_apply();
+    ESP_LOGI(TAG, "GPS: tap -> %s %d", next < 0 ? "off" : "RX", next);
+}
+
+/// `gps`: pins, baud, fix. `gps pins <rx> [tx]`, `gps baud <rate|auto>`, `gps off`, `gps auto` (the build's pin).
+static void cmd_gps(const char *arg) {
+    char w[12] = "", a1[12] = "", a2[12] = "";
+    sscanf(arg ? arg : "", "%11s %11s %11s", w, a1, a2);
+    if (!strcmp(w, "pins")) {
+        char *e;
+        long rx = strtol(a1, &e, 10);
+        if (!a1[0] || *e || !gps_pin_ok((int)rx, false)) { send_line("gps: RX %s isn't free on this board (gps lists the free ones)", a1); return; }
+        long tx = -1;
+        if (a2[0]) {
+            tx = strtol(a2, &e, 10);
+            if (*e || (tx != -1 && (tx == rx || !gps_pin_ok((int)tx, true)))) { send_line("gps: TX %s isn't free on this board", a2); return; }
+        }
+        s_gps_cfg_rx = (int8_t)rx; s_gps_cfg_tx = (int8_t)tx;
+    } else if (!strcmp(w, "baud")) {
+        long b = !strcmp(a1, "auto") ? 0 : strtol(a1, NULL, 10);
+        if (b && (b < 1200 || b > 921600)) { send_line("gps: baud 1200 to 921600, or auto"); return; }
+        if (s_gps_cfg_rx == -2) s_gps_cfg_rx = (int8_t)(s_gps_rx_now >= 0 ? s_gps_rx_now : -2);
+        s_gps_cfg_baud = (uint32_t)b;
+    } else if (!strcmp(w, "off")) {
+        s_gps_cfg_rx = -1;
+    } else if (!strcmp(w, "auto")) {
+        s_gps_cfg_rx = -2; s_gps_cfg_tx = -1; s_gps_cfg_baud = 0;
+    } else if (w[0]) {
+        send_line("gps: gps | gps pins <rx> [tx] | gps baud <rate|auto> | gps off | gps auto");
+        return;
+    }
+    if (w[0]) { gps_cfg_save(); gps_apply(); }
+    else gps_cfg_load();
+    char free_[96] = "";
+    for (size_t i = 0; i < sizeof(GPS_CAND); i++)
+        if (gps_pin_ok(GPS_CAND[i], false)) snprintf(free_ + strlen(free_), sizeof(free_) - strlen(free_), "%s%d", free_[0] ? " " : "", GPS_CAND[i]);
+    send_line("gps: %s  chosen rx=%d tx=%d baud=%s%lu  now rx=%d @ %d  %s  sats=%d  free pins: %s",
+              s_gps_cfg_rx == -1 ? "OFF" : s_gps_cfg_rx == -2 ? "AUTO" : "SET", s_gps_cfg_rx, s_gps_cfg_tx,
+              s_gps_cfg_baud ? "" : "auto/", (unsigned long)s_gps_cfg_baud, s_gps_rx_now, s_gps_baud_now,
+              !s_gps_talking ? "silent" : gps_fix_now() ? "fix" : "no fix", s_gps_sats, free_[0] ? free_ : "none");
+}
+
 /// A touch on the screen (the S3 3.5): a tap ends the alert (ring and screen), a long press turns stealth on or off
 /// and saves it, as `led off` and `led stealth on|off` do.
 __attribute__((unused)) static void on_touch(lcd_touch_ev_t ev) {
@@ -3033,6 +3200,8 @@ __attribute__((unused)) static void on_touch(lcd_touch_ev_t ev) {
         roost_now();
     } else if (ev == LCD_TOUCH_ROTATE) {
         screen_rotate(!lcd_rotated());
+    } else if (ev == LCD_TOUCH_GPS) {
+        gps_tap_next();
     } else {
         s_led_stealth = !s_led_stealth;
         led_save();
@@ -3416,6 +3585,13 @@ static bool board_pin_busy(int gpio) {
     return gpio < 0;
 }
 
+/// Pins board_pin_busy leaves free but a GPS still can't have: the Grande's battery divider, a CYD's microSD bus.
+static bool board_gps_reserved(int g) {
+    if (s_board == BOARD_TP_GRANDE && g == 35) return true;
+    if ((s_board == BOARD_CYD28 || s_board == BOARD_CYD35) && (g == 5 || g == 18 || g == 19 || g == 23)) return true;
+    return false;
+}
+
 #if CONFIG_WARDRIVEESP_BENCH_TOOLS
 // `pinsense <gpio>` (bench builds): read a pin with the internal pull-up, then the pull-down, never driving it. A pin
 // wired to something that pulls it (a WS2812 input, a pull resistor) reads differently from a floating one.
@@ -3734,6 +3910,7 @@ static void lcd_fill(lcd_status_t *st) {
     st->gps = s_gps_talking;
     st->gps_fix = gps_fix_now();
     st->gps_sats = (uint8_t)(s_gps_sats < 0 ? 0 : s_gps_sats > 99 ? 99 : s_gps_sats);
+    st->gps_rx = (int8_t)s_gps_rx_now;
     st->sd_rows = sdrun_rows();
     uint32_t wait_bytes;
     sdrun_pending(&st->sd_waiting, &wait_bytes);
@@ -3775,12 +3952,25 @@ static int stored_lcd_mode(void) {
 }
 
 /// The hub's master log on its microSD card (hublog): the Freenove 4.0's SDMMC slot, a CYD's SPI slot. The Grande has none.
+/// The hub's GPS for the WiGLE log (wiglelog): false without a fix from the last 5 s. Any out pointer may be NULL.
+static bool hub_gps_fix(double *lat, double *lon, double *alt, float *acc_m) {
+    sdrun_ap_t r = {0};
+    gps_where(&r);
+    if (!r.fix) return false;
+    if (lat) *lat = r.lat;
+    if (lon) *lon = r.lon;
+    if (alt) *alt = r.alt;
+    if (acc_m) *acc_m = r.acc_m;
+    return true;
+}
+
 __attribute__((unused)) static void hub_log_start(const board_def_t *b) {
     char h[120];
     snprintf(h, sizeof(h), "%s hub log, %s (%s)", MURDER_VERSION, b->name, b->id);
     hublog_set_header(h);
     if (s_board == BOARD_FREENOVE_S3_40) hublog_start_sdmmc(38, 40, 39);
     else if (s_board == BOARD_CYD28 || s_board == BOARD_CYD35) hublog_start_spi(18, 19, 23, 5);
+    wiglelog_init(hub_gps_fix);   // a GPS on the hub: the nodes' records become WiGLE CSV on the card
 }
 
 static void board_init(void) {
@@ -4401,6 +4591,7 @@ static void exec_command(char *p) {
     else if (!strcmp(word, "roost"))    cmd_roost();
     else if (!strcmp(word, "dash"))     cmd_dash(rest);
     else if (!strcmp(word, "wdg"))      cmd_wdg(rest);
+    else if (!strcmp(word, "gps"))      cmd_gps(rest);
     else if (!strcmp(word, "alarm"))    cmd_alarm(rest);
     else if (!strcmp(word, "hublog"))   send_line("hublog %s  lines %lu  dropped %lu", hublog_ready() ? hublog_file() : "no card",
                                                   (unsigned long)hublog_lines(), (unsigned long)hublog_dropped());

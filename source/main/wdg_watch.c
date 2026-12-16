@@ -19,6 +19,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "wdg_watch.h"
+#include "wiglelog.h"
 
 static const char *TAG = "wdg";
 
@@ -115,6 +116,8 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
     const bool bcast = !memcmp(f + 4, "\xff\xff\xff\xff\xff\xff", 6);
     const uint8_t *src = f + 10;
     const uint32_t t = now_ms();
+    const uint8_t *rec = NULL;   // a wardrive record frame's text, for the WiGLE log once the lock is let go
+    int rec_len = 0;
     portENTER_CRITICAL_ISR(&s_mux);
     s_total++;
     // MurderNet's own Wi-Fi radar sends ESP-NOW too ("WDCSI" in its body): not a WDG node.
@@ -140,6 +143,7 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
             const uint64_t chs = rec_channels(pl + WDG_REC_TXT, tl);
             if (t - n->ch_roll_ms >= WDG_CH_MS) { n->ch_prev = n->ch_cur; n->ch_cur = 0; n->ch_roll_ms = t; }
             n->ch_cur |= chs;
+            rec = pl + WDG_REC_TXT; rec_len = tl;
         }
         if (bcast) n->bcast++; else { n->ucast++; n->last_ucast_ms = t; }
         n->rssi = p->rx_ctrl.rssi;
@@ -166,6 +170,7 @@ static void IRAM_ATTR on_rx(void *buf, wifi_promiscuous_pkt_type_t type) {
         }
     }
     portEXIT_CRITICAL_ISR(&s_mux);
+    if (rec) wiglelog_records((const char *)rec, rec_len);
 }
 
 bool wdg_watch_start(uint8_t channel) {

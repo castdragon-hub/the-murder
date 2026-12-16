@@ -8,6 +8,7 @@
 #include "lcd_draw.h"
 #include "lcd_fonts.h"
 #include "lcd_sprites.h"
+static uint16_t gps_text(char *b, size_t n, const lcd_status_t *st);
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
 static uint32_t s_scene_us;   // time spent in the radar this frame (lcd_draw_scene_us)
@@ -1765,7 +1766,12 @@ static void xl_info(const lcd_frame_t *f) {
     int y = 168;
     xl_row(y, "FIRMWARE", f->version, C_CYAN); y += 32;
     xl_row(y, "LINK", st->usb ? "USB" : st->ble ? "BLUETOOTH" : "NONE", st->usb ? C_GREEN : st->ble ? C_CYAN : C_AMBER); y += 32;
-    xl_row(y, "HELD BY", linked && st->holder[0] ? st->holder : linked ? "A HOST" : "NOBODY", linked ? C_WHITE : C_DIM); y += 32;
+    if (st->head) {   // a monitor is never held: its row is the GPS, tap it for the next pin
+        uint16_t gc = gps_text(b, sizeof(b), st);
+        xl_row(lcd_info_gps_y(W), "GPS  (TAP FOR PIN)", b, gc); y += 32;
+    } else {
+        xl_row(y, "HELD BY", linked && st->holder[0] ? st->holder : linked ? "A HOST" : "NOBODY", linked ? C_WHITE : C_DIM); y += 32;
+    }
     uint32_t up = (f->now - f->t0) / 1000;
     snprintf(b, sizeof(b), "%luh %02lum %02lus", (unsigned long)(up / 3600), (unsigned long)((up / 60) % 60), (unsigned long)(up % 60));
     xl_row(y, "UPTIME", b, C_WHITE); y += 32;
@@ -1819,6 +1825,16 @@ static void xl_info(const lcd_frame_t *f) {
 
 int lcd_murder_per_page(int w) { return LCD_HUB_SMALL(w) ? 6 : 9; }
 int lcd_info_rot_y(int w) { return LCD_HUB_SMALL(w) ? 248 : 360; }
+int lcd_info_gps_y(int w) { return LCD_HUB_SMALL(w) ? 218 : 232; }
+
+// The hub's GPS row: which pin, and what the module says. "RX 22  7 SATS", "RX 22  NO FIX", "RX 22  SILENT", "OFF".
+static uint16_t gps_text(char *b, size_t n, const lcd_status_t *st) {
+    if (st->gps_rx < 0) { snprintf(b, n, "OFF"); return C_DIM; }
+    if (!st->gps) { snprintf(b, n, "RX %d  SILENT", st->gps_rx); return C_AMBER; }
+    if (!st->gps_fix) { snprintf(b, n, "RX %d  NO FIX", st->gps_rx); return C_AMBER; }
+    snprintf(b, n, "RX %d  %u SATS", st->gps_rx, (unsigned)st->gps_sats);
+    return C_GREEN;
+}
 int lcd_title_h(int w) { return LCD_HUB_SMALL(w) ? 34 : 56; }
 
 int lcd_node_slot(int x, int y, int w) {
@@ -2525,6 +2541,10 @@ static void sm_info(const lcd_frame_t *f) {
     if (st->dash_ssid[0]) {
         reg_row(y, "DASH WI-FI", st->dash_ssid, C_WHITE); y += 22;
         reg_row(y, "DASH PASS", st->dash_pass, C_GOLD); y += 22;
+    }
+    {
+        uint16_t gc = gps_text(b, sizeof(b), st);
+        reg_row(lcd_info_gps_y(W), "GPS (TAP)", b, gc);
     }
     reg_row(lcd_info_rot_y(W), "SCREEN (TAP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN);
     if (st->batt_pct >= 0) {   // no battery on a USB-powered CYD: no row for one
