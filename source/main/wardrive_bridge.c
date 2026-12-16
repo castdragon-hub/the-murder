@@ -77,6 +77,7 @@
 #include "apcount.h"
 #include "sdrun.h"
 #include "hublog.h"
+#include "murdersync.h"
 #include "wdg_watch.h"
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "esp_private/esp_modem_clock.h"
@@ -6387,6 +6388,7 @@ static void cmd_nodename(const char *arg) { (void)arg; send_line("nodename: only
 
 static int on_gap_event(struct ble_gap_event *event, void *arg) {
     (void)arg;
+    murdersync_gap_event(event);   // Murder Sync follows the link too (hubs; does nothing elsewhere)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) { start_advertising(); return 0; }
@@ -6498,7 +6500,7 @@ static void on_ble_sync(void) {
     if (ble_hs_id_infer_auto(0, &s_own_addr_type) != 0) s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
     uint8_t addr[6] = {0};
     if (ble_hs_id_copy_addr(s_own_addr_type, addr, NULL) == 0)
-        snprintf(s_name, sizeof(s_name), NAME_PREFIX "-%02X%02X", addr[1], addr[0]);
+        snprintf(s_name, sizeof(s_name), "%s-%02X%02X", board_is_hub() ? "MURDER" : NAME_PREFIX, addr[1], addr[0]);   // the Murder Companion app looks for MURDER
     s_addr_tail[0] = addr[1]; s_addr_tail[1] = addr[0];
     (void)ble_svc_gap_device_name_set(s_name);
     s_host_task = xTaskGetCurrentTaskHandle();   // on_ble_sync runs on the host task
@@ -6536,6 +6538,11 @@ static esp_err_t ble_stack_init(void) {
     ble_svc_gatt_init();
     ESP_ERROR_CHECK(ble_gatts_count_cfg(SERVICES));
     ESP_ERROR_CHECK(ble_gatts_add_svcs(SERVICES));
+    if (board_is_hub()) {   // Murder Sync: the Companion app's log service (Nordic UART UUIDs)
+        ESP_ERROR_CHECK(ble_gatts_count_cfg(murdersync_svcs));
+        ESP_ERROR_CHECK(ble_gatts_add_svcs(murdersync_svcs));
+        murdersync_init(MURDER_VERSION, "");   // once: the task that answers the app (no card: LIST says so)
+    }
     ESP_ERROR_CHECK(ble_svc_gap_device_name_set(s_name));
     ble_hs_cfg.sync_cb = on_ble_sync;
     ble_hs_cfg.reset_cb = on_ble_reset;
@@ -6568,6 +6575,7 @@ static void bt_power_task(void *arg) {
             if (!off) continue;
             xSemaphoreTake(s_send_lock, portMAX_DELAY);   // a notify already in flight finishes; later ones see s_bt_up
             xSemaphoreGive(s_send_lock);
+            murdersync_bt_down();
             nimble_port_stop();
             if (had_callouts) {   // our timers fire from esp_timer: one left armed would run into the freed event queue
                 struct ble_npl_callout *co[] = { &s_beacon_tick, &s_link_switch, &s_adv_settle, &s_cmd_drain };

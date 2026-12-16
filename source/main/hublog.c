@@ -18,6 +18,7 @@ const char *hublog_file(void) { return ""; }
 uint32_t hublog_lines(void) { return 0; }
 uint32_t hublog_dropped(void) { return 0; }
 void hublog_printf(const char *fmt, ...) { (void)fmt; }
+bool hublog_rotate(void) { return false; }
 #else
 
 #include <dirent.h>
@@ -43,7 +44,7 @@ void hublog_printf(const char *fmt, ...) { (void)fmt; }
 static const char *TAG = "WardriveESP";
 
 #define MOUNT    "/hub"
-#define DIRNAME  MOUNT "/murder"
+#define DIRNAME  HUBLOG_DIR
 #define HL_LINE 160
 #define Q_LEN    32
 #define RETRY_MS 60000   // no card: look again a minute later (a card put in after boot)
@@ -60,11 +61,13 @@ static FILE *s_f;
 static char s_path[40];
 static char s_header[120] = "MurderNet hub";
 static volatile uint32_t s_lines, s_dropped;
+static volatile uint32_t s_in_file;              // lines in the open file
+static volatile uint32_t s_rot_req, s_rot_done;  // hublog_rotate() asks, the writer task answers
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 static bool mount(void) {
-    esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 2,
+    esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 3,   // the log, and a file Murder Sync reads
                                             .allocation_unit_size = 16 * 1024 };
     esp_err_t e = ESP_FAIL;
     if (s_slot == SLOT_SDMMC) {
@@ -131,6 +134,7 @@ static bool open_log(void) {
     fprintf(s_f, "# uptime_s,event,id,name,mac,type,band,count,rssi,temp_c,batt,state\n");
     fflush(s_f);
     fsync(fileno(s_f));
+    s_in_file = 0;
     ESP_LOGI(TAG, "hublog: writing %s", s_path);
     return true;
 }
@@ -154,7 +158,21 @@ static void task(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
-        if (xQueueReceive(s_q, line, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        if (s_rot_req != s_rot_done) {
+            // Murder Sync: what is queued goes into the old file, then the next file opens
+            while (xQueueReceive(s_q, line, 0) == pdTRUE) {
+                if (fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF) break;
+                s_lines++; s_in_file++;
+            }
+            if (s_in_file) {
+                fclose(s_f); s_f = NULL;
+                if (!open_log()) { unmount(); next_try = now_ms() + 2000; }
+                dirty = false;
+            }
+            s_rot_done = s_rot_req;
+            continue;
+        }
+        if (xQueueReceive(s_q, line, pdMS_TO_TICKS(200)) == pdTRUE) {
             if (fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF) {
                 ESP_LOGW(TAG, "hublog: write failed, card gone?");
                 unmount();
@@ -162,6 +180,7 @@ static void task(void *arg) {
                 continue;
             }
             s_lines++;
+            s_in_file++;
             dirty = true;
         }
         if (dirty && now_ms() - last_sync >= SYNC_MS) {
@@ -204,6 +223,13 @@ bool hublog_ready(void) { return s_ready; }
 const char *hublog_file(void) { return s_ready ? s_path : ""; }
 uint32_t hublog_lines(void) { return s_lines; }
 uint32_t hublog_dropped(void) { return s_dropped; }
+
+bool hublog_rotate(void) {
+    if (!s_q || !s_ready) return false;
+    uint32_t want = ++s_rot_req;
+    for (int i = 0; i < 100 && (int32_t)(s_rot_done - want) < 0; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    return s_ready;
+}
 
 void hublog_printf(const char *fmt, ...) {
     if (!s_q || !s_ready) return;
