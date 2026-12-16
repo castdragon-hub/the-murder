@@ -86,6 +86,7 @@ typedef struct {
     uint32_t iss_khz;        // downlink it listens on, kHz
     uint16_t iss_pkts;       // packets heard this pass
     bool     log_card;       // the hub's master log is going to its microSD card
+    uint32_t saved_aps;      // the padlock: APs saved to the card as WiGLE CSV rows since boot
     bool     gps;            // a GPS module is talking to this board
     bool     gps_fix;        // it has had a valid fix in the last 5 s
     uint8_t  gps_sats;       // satellites in that fix

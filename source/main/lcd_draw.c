@@ -1584,6 +1584,19 @@ static void hub_gps(const lcd_frame_t *f, int baseline) {
     text_r(&font_small, W - 8, baseline, t, f->st.gps_fix ? C_GREEN : C_AMBER);
 }
 
+// The padlock: APs saved to the card (WiGLE rows, what SYNC hands the phone), bottom left opposite the GPS.
+static void hub_saved(const lcd_frame_t *f, int baseline) {
+    if (!f->st.log_card && !f->st.saved_aps) return;
+    uint16_t c = f->st.log_card ? C_GOLD : C_DIM;
+    int x = 8, y = baseline - 12;
+    circle(x + 6, y + 4, 4, 2, c, 16);              // the shackle (its lower half hides behind the body)
+    rrect(x, y + 4, 13, 9, 2, c, 16);               // the body
+    fill(x + 6, y + 7, 1, 3, C_BLACK);              // the keyhole
+    char t[16];
+    snprintf(t, sizeof(t), "%lu", (unsigned long)f->st.saved_aps);
+    text(&font_small, x + 18, baseline, t, f->st.saved_aps ? C_WHITE : C_DIM);
+}
+
 static void xl_status(const lcd_frame_t *f) {
     const lcd_status_t *st = &f->st;
     bool linked = st->usb || st->ble;
@@ -1984,6 +1997,7 @@ static void xl_nodes(const lcd_frame_t *f) {
     }
     xl_dots(f, 471);
     hub_gps(f, 475);
+    hub_saved(f, 475);
 }
 
 // ── A crow, full screen: what it's doing, its count, signal, mode, bands, temperature, battery. BACK or RENAME. ──
@@ -2379,6 +2393,7 @@ static void sm_nodes(const lcd_frame_t *f) {
     }
     xl_dots(f, 312);
     hub_gps(f, 316);
+    hub_saved(f, 316);
 }
 
 static void sm_dt_tile(int x, int y, int w, const char *label, const char *value, uint16_t accent) {

@@ -11,6 +11,13 @@
 void hublog_start_sdmmc(int clk, int cmd, int d0);
 /// Look for a card on an SPI bus of its own (SPI3) and log to it when one mounts.
 void hublog_start_spi(int sck, int miso, int mosi, int cs);
+/// Look for a card in the slot on the screen's SPI bus (AWOK Dual C5 hub: CS 10, shared with the panel and its touch),
+/// and log to it when one mounts. Every card access holds the screen's bus lock.
+void hublog_start_shared(void);
+/// Around any file access on the card from another task (Murder Sync): holds the screen's bus when the card shares it.
+/// Not recursive; nothing else on the bus may be called in between.
+void hublog_lock(void);
+void hublog_unlock(void);
 /// The folder the logs go to on the card (Murder Sync shares the files in it with the Companion app).
 #define HUBLOG_DIR "/hub/murder"
 /// Longest WiGLE CSV row hublog_csv() takes, with its terminating NUL.

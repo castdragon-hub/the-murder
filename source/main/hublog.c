@@ -8,8 +8,11 @@
 #include "sdkconfig.h"
 #include "hublog.h"
 
-#if !CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32
-// Only the hubs (S3, ESP32) keep a log.
+#if !CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32 && !defined(MURDER_AWOK_HUB)
+// Only the hubs (S3, ESP32, the AWOK hub build) keep a log.
+void hublog_start_shared(void) {}
+void hublog_lock(void) {}
+void hublog_unlock(void) {}
 void hublog_start_sdmmc(int clk, int cmd, int d0) { (void)clk; (void)cmd; (void)d0; }
 void hublog_start_spi(int sck, int miso, int mosi, int cs) { (void)sck; (void)miso; (void)mosi; (void)cs; }
 void hublog_set_header(const char *header) { (void)header; }
@@ -31,6 +34,8 @@ const char *hublog_csv_file(void) { return ""; }
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #include "driver/sdspi_host.h"
 #include "driver/spi_master.h"
@@ -39,6 +44,7 @@ const char *hublog_csv_file(void) { return ""; }
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "soc/soc_caps.h"
+#include "lcd.h"
 #if CONFIG_IDF_TARGET_ESP32S3   // SDMMC: the Freenove 4.0 only (on the ESP32 its driver costs IRAM the CYDs lack)
 #include "driver/sdmmc_host.h"
 #endif
@@ -53,7 +59,7 @@ static const char *TAG = "WardriveESP";
 #define RETRY_MS 60000   // no card: look again a minute later (a card put in after boot)
 #define SYNC_MS  5000    // lines reach the card at least this often
 
-typedef enum { SLOT_NONE, SLOT_SDMMC, SLOT_SPI } slot_t;
+typedef enum { SLOT_NONE, SLOT_SDMMC, SLOT_SPI, SLOT_SHARED } slot_t;
 static slot_t s_slot = SLOT_NONE;
 static int s_p[4];                 // SDMMC: clk, cmd, d0 / SPI: sck, miso, mosi, cs
 static bool s_spi_up;
@@ -72,6 +78,10 @@ static volatile uint32_t s_rot_req, s_rot_done;  // hublog_rotate() asks, the wr
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// The screen's bus, when the card shares it: held around every card access (the writer task's and Murder Sync's).
+void hublog_lock(void) { if (s_slot == SLOT_SHARED) lcd_bus_lock(); }
+void hublog_unlock(void) { if (s_slot == SLOT_SHARED) lcd_bus_unlock(); }
+
 static bool mount(void) {
     esp_vfs_fat_sdmmc_mount_config_t mc = { .format_if_mount_failed = false, .max_files = 3,   // the log, and a file Murder Sync reads
                                             .allocation_unit_size = 16 * 1024 };
@@ -89,6 +99,7 @@ static bool mount(void) {
         sc.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
         e = esp_vfs_fat_sdmmc_mount(MOUNT, &h, &sc, &mc, &s_card);
 #endif
+#if !CONFIG_IDF_TARGET_ESP32C5   // a bus of its own (the CYDs: SPI3; the C5 has one general SPI bus, the screen's)
     } else if (s_slot == SLOT_SPI) {
         if (!s_spi_up) {
             gpio_set_direction(s_p[3], GPIO_MODE_OUTPUT);   // the card stays deselected while the bus comes up
@@ -104,6 +115,18 @@ static bool mount(void) {
         d.host_id = SPI3_HOST;
         d.gpio_cs = (gpio_num_t)s_p[3];
         e = esp_vfs_fat_sdspi_mount(MOUNT, &h, &d, &mc, &s_card);
+#endif
+    } else if (s_slot == SLOT_SHARED) {   // the screen's bus (the caller holds it): its host, the card's select
+        int host, cs;
+        if (!lcd_sd_slot(&host, &cs)) return false;
+        sdmmc_host_t h = SDSPI_HOST_DEFAULT();
+        h.slot = host;
+        h.max_freq_khz = 10000;   // kind to a bus the screen shares (sdrun's speed on these boards)
+        sdspi_device_config_t d = SDSPI_DEVICE_CONFIG_DEFAULT();
+        d.host_id = (spi_host_device_t)host;
+        d.gpio_cs = (gpio_num_t)cs;
+        e = esp_vfs_fat_sdspi_mount(MOUNT, &h, &d, &mc, &s_card);
+        if (e != ESP_OK) { gpio_set_direction(cs, GPIO_MODE_OUTPUT); gpio_set_level(cs, 1); }   // off the screen's bus
     }
     if (e != ESP_OK) {
         ESP_LOGI(TAG, "hublog: no card (%s)", esp_err_to_name(e));
@@ -192,34 +215,41 @@ static void task(void *arg) {
             while (xQueueReceive(s_cq, row, 0) == pdTRUE) {}
             if ((int32_t)(now_ms() - next_try) >= 0) {
                 next_try = now_ms() + RETRY_MS;
+                hublog_lock();
                 if (mount()) {
                     if (open_log()) s_ready = true;
                     else unmount();
                 }
+                hublog_unlock();
             }
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
         if (s_rot_req != s_rot_done) {
             // Murder Sync: what is queued goes into the old file, then the next file opens
+            hublog_lock();
             while (xQueueReceive(s_q, line, 0) == pdTRUE) {
                 if (fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF) break;
                 s_lines++; s_in_file++;
             }
-            if (!drain_csv(row)) { unmount(); next_try = now_ms() + 2000; s_rot_done = s_rot_req; continue; }
+            if (!drain_csv(row)) { unmount(); hublog_unlock(); next_try = now_ms() + 2000; s_rot_done = s_rot_req; continue; }
             if (s_cf) { fclose(s_cf); s_cf = NULL; s_cpath[0] = 0; }   // the next row starts the next file
             if (s_in_file) {
                 fclose(s_f); s_f = NULL;
                 if (!open_log()) { unmount(); next_try = now_ms() + 2000; }
                 dirty = false;
             }
+            hublog_unlock();
             s_rot_done = s_rot_req;
             continue;
         }
         if (xQueueReceive(s_q, line, pdMS_TO_TICKS(200)) == pdTRUE) {
-            if (fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF) {
+            hublog_lock();
+            const bool bad = fputs(line, s_f) < 0 || fputc('\n', s_f) == EOF;
+            if (bad) unmount();
+            hublog_unlock();
+            if (bad) {
                 ESP_LOGW(TAG, "hublog: write failed, card gone?");
-                unmount();
                 next_try = now_ms() + 2000;
                 continue;
             }
@@ -228,9 +258,12 @@ static void task(void *arg) {
             dirty = true;
         }
         if (uxQueueMessagesWaiting(s_cq)) {
-            if (!drain_csv(row)) {
+            hublog_lock();
+            const bool bad = !drain_csv(row);
+            if (bad) unmount();
+            hublog_unlock();
+            if (bad) {
                 ESP_LOGW(TAG, "hublog: WiGLE write failed, card gone?");
-                unmount();
                 next_try = now_ms() + 2000;
                 continue;
             }
@@ -239,9 +272,13 @@ static void task(void *arg) {
         if (dirty && now_ms() - last_sync >= SYNC_MS) {
             last_sync = now_ms();
             dirty = false;
-            if (fflush(s_f) != 0 || fsync(fileno(s_f)) != 0 || (s_cf && (fflush(s_cf) != 0 || fsync(fileno(s_cf)) != 0))) {
+            hublog_lock();
+            const bool bad = fflush(s_f) != 0 || fsync(fileno(s_f)) != 0 ||
+                             (s_cf && (fflush(s_cf) != 0 || fsync(fileno(s_cf)) != 0));
+            if (bad) unmount();
+            hublog_unlock();
+            if (bad) {
                 ESP_LOGW(TAG, "hublog: sync failed, card gone?");
-                unmount();
                 next_try = now_ms() + 2000;
             }
         }
@@ -250,8 +287,18 @@ static void task(void *arg) {
 
 static void start(void) {
     if (s_q) return;
+#if CONFIG_SPIRAM
+    // In PSRAM where there is some (~10 KB): the AWOK's C5 has little internal RAM left once the hub runs, and Bluetooth
+    // connections failed with these queues in it (bench 2026-12-16).
+    // No PSRAM on the board (the CYDs' builds enable it, their boards have none): internal RAM as before.
+    s_q = xQueueCreateWithCaps(Q_LEN, HL_LINE, MALLOC_CAP_SPIRAM);
+    if (!s_q) s_q = xQueueCreate(Q_LEN, HL_LINE);
+    s_cq = xQueueCreateWithCaps(CQ_LEN, HUBLOG_CSV_LINE, MALLOC_CAP_SPIRAM);
+    if (!s_cq) s_cq = xQueueCreate(CQ_LEN, HUBLOG_CSV_LINE);
+#else
     s_q = xQueueCreate(Q_LEN, HL_LINE);
     s_cq = xQueueCreate(CQ_LEN, HUBLOG_CSV_LINE);
+#endif
     if (!s_q || !s_cq || xTaskCreate(task, "hublog", 4096, NULL, 1, NULL) != pdPASS) {
         ESP_LOGW(TAG, "hublog: no memory");
         s_slot = SLOT_NONE;
@@ -269,6 +316,12 @@ void hublog_start_spi(int sck, int miso, int mosi, int cs) {
     if (s_slot != SLOT_NONE) return;
     s_slot = SLOT_SPI;
     s_p[0] = sck; s_p[1] = miso; s_p[2] = mosi; s_p[3] = cs;
+    start();
+}
+
+void hublog_start_shared(void) {
+    if (s_slot != SLOT_NONE) return;
+    s_slot = SLOT_SHARED;
     start();
 }
 

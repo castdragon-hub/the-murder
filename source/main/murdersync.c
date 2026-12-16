@@ -183,19 +183,29 @@ static void path_of(char *out, size_t sz, const char *name) { snprintf(out, sz, 
 
 static void cmd_list(void) {
     if (!hublog_ready()) { line("ERR no card"); return; }
+    // Card access holds the screen's bus where the card shares it (AWOK hub): never across a send.
+    hublog_lock();
     DIR *d = opendir(HUBLOG_DIR);
+    hublog_unlock();
     if (!d) { line("ERR no log folder"); return; }
     struct dirent *e;
     char p[300];
-    while ((e = readdir(d)) && !s_abort) {
-        if (!ends_with(e->d_name, ".csv") && !ends_with(e->d_name, ".txt")) continue;
-        if (is_active(e->d_name)) continue;
-        path_of(p, sizeof(p), e->d_name);
+    for (;;) {
+        hublog_lock();
+        e = s_abort ? NULL : readdir(d);
+        bool show = false;
         struct stat st;
-        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) continue;
-        if (!line("F %lu %s", (unsigned long)st.st_size, e->d_name)) break;
+        if (e && (ends_with(e->d_name, ".csv") || ends_with(e->d_name, ".txt")) && !is_active(e->d_name)) {
+            path_of(p, sizeof(p), e->d_name);
+            show = stat(p, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+        }
+        hublog_unlock();
+        if (!e) break;
+        if (show && !line("F %lu %s", (unsigned long)st.st_size, e->d_name)) break;
     }
+    hublog_lock();
     closedir(d);
+    hublog_unlock();
     line("END");
 }
 
@@ -207,12 +217,18 @@ static void cmd_get(char *arg) {
     if (!safe_name(arg)) { line("ERR bad name"); return; }
     char p[300];
     path_of(p, sizeof(p), arg);
+    hublog_lock();
     FILE *f = fopen(p, "rb");
     struct stat st;
-    if (!f || stat(p, &st) != 0) { if (f) fclose(f); line("ERR not found"); return; }
-    uint32_t size = (uint32_t)st.st_size;
+    const bool found = f && stat(p, &st) == 0;
+    if (!found && f) { fclose(f); f = NULL; }
+    uint32_t size = found ? (uint32_t)st.st_size : 0;
     if (off > size) off = size;
-    if (off && fseek(f, off, SEEK_SET) != 0) { fclose(f); line("ERR read failed"); return; }
+    const bool sought = !found || !off || fseek(f, off, SEEK_SET) == 0;
+    if (found && !sought) fclose(f);
+    hublog_unlock();
+    if (!found) { line("ERR not found"); return; }
+    if (!sought) { line("ERR read failed"); return; }
     uint32_t left = size - off, crc = 0;
     s_busy = true;
     ESP_LOGI(TAG, "murdersync: sending %s from %lu (%lu bytes)", arg, (unsigned long)off, (unsigned long)left);
@@ -220,13 +236,18 @@ static void cmd_get(char *arg) {
     while (left && !s_abort) {
         size_t want = payload();
         if (want > left) want = left;
+        hublog_lock();
         size_t got = fread(s_buf, 1, want, f);
-        if (got == 0) { fclose(f); s_busy = false; line("ERR read failed"); return; }
+        if (got == 0) fclose(f);
+        hublog_unlock();
+        if (got == 0) { s_busy = false; line("ERR read failed"); return; }
         crc = crc32_update(crc, s_buf, got);
         if (!send(s_buf, got)) { s_abort = true; break; }
         left -= got;
     }
+    hublog_lock();
     fclose(f);
+    hublog_unlock();
     s_busy = false;
     if (!s_abort) line("DONE %08lx", (unsigned long)crc);
     else ESP_LOGI(TAG, "murdersync: transfer of %s stopped", arg);
@@ -238,7 +259,10 @@ static void cmd_mark(const char *arg) {
     char from[300], to[304];
     path_of(from, sizeof(from), arg);
     snprintf(to, sizeof(to), "%s.up", from);
-    line(rename(from, to) == 0 ? "OK" : "ERR rename failed");
+    hublog_lock();
+    const bool ok = rename(from, to) == 0;
+    hublog_unlock();
+    line(ok ? "OK" : "ERR rename failed");
 }
 
 static void handle(char *cmd) {

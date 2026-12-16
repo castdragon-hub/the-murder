@@ -3974,6 +3974,7 @@ __attribute__((unused)) static void hub_log_start(const board_def_t *b) {
     hublog_set_header(h);
     if (s_board == BOARD_FREENOVE_S3_40) hublog_start_sdmmc(38, 40, 39);
     else if (s_board == BOARD_CYD28 || s_board == BOARD_CYD35) hublog_start_spi(18, 19, 23, 5);
+    else if (s_board == BOARD_AWOK_DUAL_C5) hublog_start_shared();   // AWOK hub: CS 10 on the screen's bus
     wiglelog_init(hub_gps_fix);   // a GPS on the hub: the nodes' records become WiGLE CSV on the card
 }
 
@@ -4097,12 +4098,13 @@ static void board_init(void) {
         }
     }
 #if defined(MURDER_AWOK_HUB)
-    if (s_board == BOARD_AWOK_DUAL_C5) {   // the hub: screen and touch; its card isn't logged to yet (shares the panel's bus)
+    if (s_board == BOARD_AWOK_DUAL_C5) {   // the hub: screen and touch, and the log on the card (on the panel's bus)
         screen_prefs_load();
         lcd_start(b->name, MURDER_VERSION, lcd_fill);
         if (lcd_touch_start_spi()) lcd_set_touch_handler(on_touch);
         lcd_set_rename_handler(cn_on_rename);
         lcd_set_stealth(s_led_stealth);
+        hub_log_start(b);
     } else
 #endif
     if (s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5) {
@@ -6211,6 +6213,7 @@ static void nodes_fill(lcd_status_t *st) {
     int n = 0;
     st->iss_state = LCD_ISS_NONE;
     st->log_card = hublog_ready();
+    st->saved_aps = (uint32_t)wiglelog_rows();
     portENTER_CRITICAL(&s_nw_mux);
     for (int i = 0; i < NW_MAX && n < LCD_NODES_MAX; i++) {
         const nw_node_t *w = &s_nw[i];
@@ -6967,7 +6970,14 @@ static void health_task(void *arg) {
     }
 }
 
+#if defined(MURDER_AWOK_HUB)   // bench: where the C5's internal RAM goes at boot
+#define IHEAP(where) ESP_LOGI(TAG, "iheap %s: free %u largest %u", where, \
+    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL))
+#else
+#define IHEAP(where) ((void)0)
+#endif
 void app_main(void) {
+    IHEAP("start");
     modem_reset_stale();   // first, before Wi-Fi and Bluetooth start (see above)
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -6978,10 +6988,15 @@ void app_main(void) {
     s_cmd_lock = xSemaphoreCreateMutex();
     s_sd_lock = xSemaphoreCreateMutex();
     boot_diag_begin();
+    IHEAP("before board");
     board_init();   // before GPS: a board's own bus (the gauge on 4/5) is off limits to the GPS probe
+    IHEAP("after board");
     wifi_bring_up();
-    nodes_dash_start();   // the head only: its own network and the dashboard page
+    IHEAP("after wifi");
+    nodes_dash_start();
+    IHEAP("after dash");   // the head only: its own network and the dashboard page
     if (board_watches_wdg()) wdg_watch_start(wdg_channel_stored());   // listen only: the WDG fleet's ESP-NOW
+    IHEAP("after wdg watch");
     heap_check("boot: after Wi-Fi start");
     boot_stage(STAGE_WIFI);
 #if SOC_TEMP_SENSOR_SUPPORTED
@@ -6991,6 +7006,7 @@ void app_main(void) {
 
     heap_check("boot: after temperature sensor");
     ESP_ERROR_CHECK(ble_stack_init());
+    IHEAP("after ble init");
     heap_check("boot: after Bluetooth init");
     boot_stage(STAGE_BLUETOOTH);   // before the host task starts: on_ble_sync can record STAGE_READY right away
     nimble_port_freertos_init(ble_host_task);
@@ -7000,8 +7016,11 @@ void app_main(void) {
     // the UART simply never parses a sentence, never advertises gps, and costs only an idle blocked read.
     xTaskCreate(gps_task, "wd_gps", 6144, NULL, 4, &s_gps_task);
 #endif
+    IHEAP("before usb");
     usb_link_start();
+    IHEAP("after usb");
     xTaskCreate(health_task, "wd_health", 6144, NULL, 3, &s_health_task);
+    IHEAP("boot done");
     heap_check("boot done");
     ESP_LOGI(TAG, "WardriveESP %s%s ready", FW_VERSION, FW_TAG);
 }
