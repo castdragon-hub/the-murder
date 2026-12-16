@@ -29,6 +29,8 @@ The monitor boards, each with its own build:
 - **CYD 3.5"** (ESP32-3248S035, 320x480 ST7796): the same screens as the Grande. Works with the resistive (R, XPT2046)
   and capacitive (C, GT911) models.
 - **Marauder 4-in-1 v2's screen ESP32** (240x320 ILI9341, XPT2046), build `marauder-v6`.
+- **AWOK Dual ESP32 Touch** (classic ESP32, Marauder v6.1 pins: the same panel, touch and SD pins as the 4-in-1),
+  build `marauder-v6`. Not yet tested on this board.
 
 CYD batches differ: if the colors look inverted, send `lcd invert on` over USB; if taps land in the wrong place, use
 `lcd flip x|y|xy` and add `swap` if the axes are crossed. Both settings are saved.

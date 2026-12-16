@@ -145,6 +145,11 @@
         <div class="chip">ESP32 &middot; 240&times;320 ILI9341</div>
         <div class="note">The 4-in-1's screen side as a monitor. Its auto-reset doesn't work: hold BOOT, tap RST, then connect.</div>
       </label>
+      <label class="board"><input type="radio" name="board" value="awok32">
+        <div class="name">AWOK Dual ESP32 Touch</div>
+        <div class="chip">ESP32 &middot; 240&times;320 ILI9341</div>
+        <div class="note">The classic AWOK (Marauder v6.1 pins): flash its screen-side ESP32. Same build as the 4-in-1. Not yet tested on this board.</div>
+      </label>
     </div>
   </div>
 
@@ -202,7 +207,8 @@
 <script>
   const NAMES = { freenove: 'Freenove ESP32-S3 Display 4.0"', grande: 'ThingPulse Color Kit Grande',
                   cyd28: 'CYD 2.8" (ESP32-2432S028)', cyd35: 'CYD 3.5" (ESP32-3248S035)',
-                  mv6: 'Marauder 4-in-1 v2 (screen chip)' };
+                  mv6: 'Marauder 4-in-1 v2 (screen chip)', awok32: 'AWOK Dual ESP32 Touch' };
+  const FILE = { awok32: 'mv6' };   // the classic AWOK has the Marauder v6.1 pins: the 4-in-1 build runs on it
   const HINTS = {
     full: 'Plug the board into USB, click the button and pick its serial port. Everything is replaced: node nicknames and the dashboard password are erased.',
     update: 'For a board already running MurderNet: only the app is written, at 0x20000. Node nicknames, the dashboard password and other settings stay.'
@@ -210,7 +216,7 @@
   function pick() {
     const b = document.querySelector('input[name=board]:checked').value;
     const m = document.querySelector('input[name=mode]:checked').value;
-    document.getElementById('installer').setAttribute('manifest', './manifests/' + b + '-' + m + '.json');
+    document.getElementById('installer').setAttribute('manifest', './manifests/' + (FILE[b] || b) + '-' + m + '.json');
     document.getElementById('picked').textContent = (m === 'full' ? 'Full install' : 'Update') + ' \u2192 ' + NAMES[b];
     document.getElementById('modehint').textContent = HINTS[m];
     document.querySelectorAll('.board').forEach(l => l.classList.toggle('sel', l.querySelector('input').checked));
