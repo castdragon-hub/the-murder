@@ -243,8 +243,12 @@ void wdg_watch_cover(uint8_t *cover) {
     portENTER_CRITICAL(&s_mux);
     for (int i = 0; i < WDG_MAX; i++) {
         if (!s_n[i].last_ms || t - s_n[i].last_ms > WDG_DEAD_MS) continue;
+        // A node sweeps a whole band (the C5 scans every channel of it), but its records only name the channels a
+        // network turned up on, and quiet channels (most of 5 GHz) never would. So a network on a band lights that
+        // band: 2.4 GHz 1-13 (14 is Japan-only), and every 5 GHz channel.
         const uint64_t ch = node_channels(&s_n[i], t);
-        for (int j = 0; j < LCD_COVER_N; j++) if ((ch >> j) & 1 && cover[j] < 250) cover[j]++;
+        const uint64_t lit = (ch & 0x3FFF ? 0x1FFFULL : 0) | (ch >> 14 ? ~0ULL << 14 : 0);
+        for (int j = 0; j < LCD_COVER_N; j++) if ((lit >> j) & 1 && cover[j] < 250) cover[j]++;
     }
     portEXIT_CRITICAL(&s_mux);
 }
