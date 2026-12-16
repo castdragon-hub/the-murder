@@ -925,6 +925,7 @@ static int xpt_read(int *x, int *y) {
         lcd_bus_unlock();
     }
     z = 4095;   // pressed: fall through to the position below
+    sx = 3 * 4095 - sx;   // X runs right to left on this panel (bench 2026-12-16: the top-left corner read x ~3430)
 #endif
     if (z <= 350) return 0;
     int rx = sx / 3, ry = sy / 3;
