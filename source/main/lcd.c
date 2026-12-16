@@ -40,7 +40,11 @@ static const char *TAG = "WardriveESP";
 // Each board's bus: panel, microSD slot (and the Koko's XPT2046 touch). -1 = not on this board.
 typedef struct { int miso, mosi, sclk, cs, dc, rst, touch_cs, sd_cs; } pins_t;
 // Koko V8, Mini v3, AWOK Dual C5 (ESP32-C5): one layout on 6 / 2 / 7.
+#if defined(MURDER_AWOK_HUB)   // the AWOK Dual C5's touch is on CS 3, and only answers while GPIO 9 is held low
+static const pins_t PINS_C5 = { 2, 7, 6, 23, 24, -1, 3, 10 };
+#else
 static const pins_t PINS_C5 = { 2, 7, 6, 23, 24, -1, 9, 10 };
+#endif
 // Waveshare ESP32-C6-LCD-1.47: panel and microSD share MOSI 6 / SCLK 7, the card's MISO on 5; the panel has a reset line.
 __attribute__((unused)) static const pins_t PINS_WS147 = { 5, 6, 7, 14, 15, 21, -1, 4 };
 // Waveshare ESP32-C5-LCD-1.47: the same board on the C5, panel CS 23 / DC 24 / reset 26 (backlight on 10).
@@ -465,7 +469,21 @@ bool lcd_probe_koko(bool stored) {
     return false;
 #else
     if (s_bus) return s_panel == &KOKO;
+#if defined(MURDER_AWOK_HUB)
+    // AWOK hub build (env awok-hub): that board, no probing. Its XPT2046 (CS 3) reads all ones unless GPIO 9 is low
+    // (bench 2026-12-13); CS 3 may float, so the touch select is driven whether or not it reads pulled up.
+    // Set up as input and output so it can be read back in a log.
+    gpio_config_t g9 = { .pin_bit_mask = 1ULL << 9, .mode = GPIO_MODE_INPUT_OUTPUT, .pull_down_en = GPIO_PULLDOWN_ENABLE };
+    gpio_config(&g9);
+    gpio_set_level(9, 0);
+    if (!bus_open("awok lcd", true, true)) return false;
+    gpio_set_direction(PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(PIN_TOUCH_CS, 1);
+    s_touch_cs = true;
+    stored = true;
+#else
     if (!bus_open("koko lcd", true, false)) return false;
+#endif
     if (add_device(CLK_READ_HZ, false) != ESP_OK) { bus_release(); return false; }
     uint8_t id[4] = {0};
     read_reg(0xD3, id, 4, false);   // ID4: dummy, 00, 93, 41
@@ -722,6 +740,7 @@ static int i2c_touch_read(int *x, int *y) {
     *y = ((t[3] & 0x0F) << 8) | t[4];
     return 1;
 }
+static int s_tp_n;   // readings in the current press (the release log)
 static void touch_task(void *arg) {
     (void)arg;
     bool down = false, held = false;
@@ -742,7 +761,8 @@ static void touch_task(void *arg) {
             y = py;
             if (!down && s_saver_on) { s_saver_tap = true; if (s_task) xTaskNotifyGive(s_task); }
             s_input_ms = now;
-            if (!down) { down = true; held = false; x0 = x; y0 = y; t0 = now; }
+            if (!down) { down = true; held = false; x0 = x; y0 = y; t0 = now; s_tp_n = 0; }
+            s_tp_n++;
             int mx = x - x0, my = y - y0;
             // The head: hold 5 s to go dark (roost is five taps on the title bar). Other boards: 1.2 s.
             if (!held && now - t0 >= (s_head ? 5000u : 1200u) && mx * mx + my * my < 30 * 30) {   // a long press, still held: stealth
@@ -758,6 +778,8 @@ static void touch_task(void *arg) {
         if (held || s_stealth) { s_saver_tap = false; continue; }   // dark: only a long press does anything
         if (s_saver_tap) { s_saver_tap = false; continue; }          // the tap that woke the screensaver
         int dx = x - x0, dy = y - y0, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        ESP_LOGI(TAG, "touch: release dx %d dy %d in %u ms, %d readings, page %u", dx, dy, (unsigned)(now - t0), s_tp_n,
+                 (unsigned)s_page);
         bool alerting = (int32_t)(s_alert_until - now) > 0;
         if (s_tp_any_axis && ady > adx) { dx = dy; int t = adx; adx = ady; ady = t; }
         if (adx >= 60 && adx > 2 * ady) {   // a swipe: the next page leftward, the one before rightward
@@ -884,6 +906,26 @@ static int xpt_read(int *x, int *y) {
     (void)xpt_cmd(0xD0);   // power down between readings, pen interrupt on
     lcd_bus_unlock();
     if (z < 0 || !ok) return -1;
+#if defined(MURDER_AWOK_HUB)
+    // The AWOK's panel gives phantom presses, and its Z1 reading can't be trusted: it sticks at a few values (3615,
+    // 1021, 31) whether pressed or not. Z2 is steady: 4075+ untouched or phantom, below ~3750 under a finger (bench
+    // 2026-12-16; no phantom read below 4074). So pressure is Z2 alone, from the first reading: the busy pages (the radar
+    // redraws all the time) leave the touch few readings on the shared bus, and a swipe needs every one.
+    const bool pressed = z2 >= 0 && z2 < 3900;
+    if (!pressed) return 0;
+    if (!(z > 350)) {   // the Z1-based sum skipped the position reads above: take them now
+        lcd_bus_lock();
+        sx = sy = 0;
+        for (int i = 0; i < 3; i++) {
+            int a = xpt_cmd(0xD1), b = xpt_cmd(0x91);
+            if (a < 0 || b < 0) { (void)xpt_cmd(0xD0); lcd_bus_unlock(); return -1; }
+            sx += a; sy += b;
+        }
+        (void)xpt_cmd(0xD0);
+        lcd_bus_unlock();
+    }
+    z = 4095;   // pressed: fall through to the position below
+#endif
     if (z <= 350) return 0;
     int rx = sx / 3, ry = sy / 3;
     if (s_tp_swap) { int t = rx; rx = ry; ry = t; }
@@ -1000,7 +1042,13 @@ bool lcd_touch_start_spi(void) {
     (void)xpt_cmd(0xD0);
     lcd_bus_unlock();
     ESP_LOGI(TAG, "xpt2046 touch: z1 %d x %d", z1, x);
+#if defined(MURDER_AWOK_HUB)
+    // No check on this board: its idle reading is as likely x 4095 as anything else (bench 2026-12-16: the boots that
+    // read x 4095 here left the touch off, and taps did nothing).
+    s_xpt_cal = true;   // raw readings span ~200-3900 across the glass (bench 2026-12-16), like the CYDs
+#else
     if (z1 < 0 || z1 >= 4000 || x >= 4095) { spi_bus_remove_device(s_xpt); s_xpt = NULL; return false; }
+#endif
     s_tp_read = xpt_read;
     s_tp_any_axis = true;
     s_touch_ok = true;

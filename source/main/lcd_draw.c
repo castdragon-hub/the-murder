@@ -21,7 +21,7 @@ uint32_t lcd_draw_scene_us(void) { return 0; }
 #include "sdkconfig.h"
 #endif
 #endif
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32) || defined(MURDER_AWOK_HUB)
 #define HAVE_HUB 1    // the hub's own screens (roost nest, splash): S3 and ESP32 (ThingPulse Grande) builds
 #include <math.h>
 #include <stdint.h>

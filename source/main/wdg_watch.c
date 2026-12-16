@@ -25,7 +25,8 @@ static const char *TAG = "wdg";
 
 #define WDG_MAX     LCD_NODES_MAX
 #define WDG_DEAD_MS 90000   // like a crow: quiet this long, it's dropped (kept, dimmed)
-#define WDG_FLEET_MS 30000  // a unicast frame this recent: it's talking inside a fleet, not just asking to join
+#define WDG_FLEET_MS 600000 // a unicast frame this recent: it's in a fleet, not just asking to join (nodes send records
+                            // in bursts minutes apart, so a short window made fleet nodes flicker back to "joining")
 #define WDG_TEMP_MS 60000   // a temperature older than this is shown as unknown
 #define DUMP_N      12
 #define DUMP_BYTES  216     // a whole frame (the largest WDG frames are 216 bytes)

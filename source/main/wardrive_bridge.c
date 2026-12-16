@@ -2807,7 +2807,11 @@ static board_t s_board = BOARD_NONE;
 /// The Freenove 4.0 is the fleet's head screen: it only listens for node adverts and never wardrives itself.
 static bool board_is_hub(void) {
     return s_board == BOARD_FREENOVE_S3_40 || s_board == BOARD_TP_GRANDE || s_board == BOARD_CYD28 || s_board == BOARD_CYD35 ||
-           s_board == BOARD_MARAUDER_V6;
+           s_board == BOARD_MARAUDER_V6
+#if defined(MURDER_AWOK_HUB)
+           || s_board == BOARD_AWOK_DUAL_C5   // env awok-hub: the AWOK Dual C5's screen chip as a hub
+#endif
+           ;
 }
 static bool board_bt_only(void) { return s_board == BOARD_MARAUDER_V6; }
 /// Every hub watches the WDG Wars fleet (listen only): hubs never Wi-Fi scan, so the radio is free to sit on the fleet's channel.
@@ -3978,7 +3982,11 @@ static void board_init(void) {
     lcd_set_mini_pin5(stored_lcd_mode());
     (void)crumb_gauge_probe();   // battery level and the I2C scan, whatever the board turns out to be
     heap_check("boot: after gauge probe");
+#if defined(MURDER_AWOK_HUB)   // env awok-hub: the AWOK Dual C5, whatever the Launcher's NVS says
+    const board_t picked = BOARD_AWOK_DUAL_C5;
+#else
     const board_t picked = stored_board();
+#endif
     if (picked != BOARD_NONE) {
         // Picked by hand: start that board's screen without the fingerprint (its panel may not read back).
         ESP_LOGI(TAG, "board picked by hand: %s", BOARDS[picked].name);
@@ -4088,6 +4096,15 @@ static void board_init(void) {
             nvs_close(h);
         }
     }
+#if defined(MURDER_AWOK_HUB)
+    if (s_board == BOARD_AWOK_DUAL_C5) {   // the hub: screen and touch; its card isn't logged to yet (shares the panel's bus)
+        screen_prefs_load();
+        lcd_start(b->name, MURDER_VERSION, lcd_fill);
+        if (lcd_touch_start_spi()) lcd_set_touch_handler(on_touch);
+        lcd_set_rename_handler(cn_on_rename);
+        lcd_set_stealth(s_led_stealth);
+    } else
+#endif
     if (s_board == BOARD_KOKO_V8 || s_board == BOARD_MINI_V3 || s_board == BOARD_AWOK_DUAL_C5) {
         lcd_start(b->name, board_is_hub() ? MURDER_VERSION : FW_VERSION, lcd_fill);
         if (s_board != BOARD_MINI_V3 && lcd_touch_start_spi()) lcd_set_touch_handler(on_touch);
@@ -5869,7 +5886,7 @@ static void beacon_tick(struct ble_npl_event *ev) {
 // the advert extras above): the head's big screen shows them all at once, so the phone can stay in a pocket.
 // Listening only — no links, no commands, nothing asked of any node. The scan is active (the status bytes ride in
 // scan responses) but low duty (~25%), and it yields the one scanner to the BT survey whenever a host runs one.
-#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32 || defined(MURDER_AWOK_HUB)
 #define NW_MAX LCD_NODES_MAX
 #define NW_DEAD_MS 90000   // a crow quiet this long has dropped: it stays on the Murder screen, dimmed, out of coverage
 typedef struct {
