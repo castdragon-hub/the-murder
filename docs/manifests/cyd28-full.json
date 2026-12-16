@@ -7,7 +7,7 @@
       "chipFamily": "ESP32",
       "parts": [
         {
-          "path": "https://github.com/castdragon-hub/the-murder/releases/download/v1.4.0/the-murder-v1.4.0-cyd28-full.bin",
+          "path": "../firmware/v1.4.0/the-murder-v1.4.0-cyd28-full.bin",
           "offset": 0
         }
       ]

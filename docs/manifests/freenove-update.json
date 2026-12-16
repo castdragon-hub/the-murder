@@ -7,7 +7,7 @@
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "https://github.com/castdragon-hub/the-murder/releases/download/v1.4.0/the-murder-v1.4.0-freenove-s3-4in-update.bin",
+          "path": "../firmware/v1.4.0/the-murder-v1.4.0-freenove-s3-4in-update.bin",
           "offset": 131072
         }
       ]
