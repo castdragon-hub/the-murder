@@ -1,5 +1,19 @@
 # MurderNet
 
+<p align="center"><img src="docs/img/crow-skull.png" alt="MurderNet crow skull" width="260"></p>
+
+## What it does
+MurderNet is a dashboard and courier for your wardriving rig.
+
+Your nodes do the scanning. Each one sits in the car noting every Wi-Fi network it passes. On its own, a node is a small box you can't see into, so you never know whether it's alive or whether it's finding anything. MurderNet fixes that. It's one screen that watches all the nodes at once and shows you which are working, how hot they are and what they're picking up. It also adds a GPS position to every network they report and keeps a copy on its SD card, with the padlock counting what's been saved.
+
+The courier part comes at the end. Your phone talks to the hub over Bluetooth, pulls the saved logs off the card, and sends them to WDG Wars over mobile data. Your finds reach the map without you pulling cards out or waiting until you get home to Wi-Fi.
+
+It's a passive system. It only writes down what Wi-Fi networks already announce to anyone nearby, and it never touches the networks themselves.
+
+Flash it from your browser: **https://castdragon-hub.github.io/the-murder/**
+
+## About
 MurderNet is by [castdragon-hub](https://github.com/castdragon-hub), a fork of [WardriveESP](https://github.com/RocketGod-git/WardriveESP) by RocketGod.
 It is a **monitor for a WDG Wars fleet** ([wdgwars.pl](https://wdgwars.pl), LOCOSP's WDGWMarauderV8 core and ESP32-C5
 nodes). Flash it on a screen board and it finds the fleet on its own: it listens to the nodes' ESP-NOW traffic on the

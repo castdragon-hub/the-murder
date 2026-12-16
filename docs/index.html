@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MurderNet — Flasher</title>
-<meta name="description" content="Flash MurderNet, a WDG Wars fleet monitor, to a Freenove ESP32-S3 4.0&quot;, a ThingPulse Color Kit Grande or a Cheap Yellow Display (2.8&quot; or 3.5&quot;), right from your browser.">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080c1e'/%3E%3Cpath d='M20 6c4 0 7 3 7 7 0 3-2 5-4 6l1 4-5-2c-5 0-9-3-9-8 0-4 3-7 7-7z' fill='none' stroke='%23ffc428' stroke-width='1.5'/%3E%3Ccircle cx='21' cy='13' r='1.6' fill='%23ffc428'/%3E%3Cpath d='M13 15 4 20l9-1z' fill='%23ffc428'/%3E%3C/svg%3E">
+<meta name="description" content="MurderNet: a dashboard and courier for your wardriving rig. Flash it, to a Freenove ESP32-S3 4.0&quot;, a ThingPulse Color Kit Grande or a Cheap Yellow Display (2.8&quot; or 3.5&quot;), right from your browser.">
+<link rel="icon" type="image/png" href="./img/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
 <style>
   :root{
@@ -40,7 +40,11 @@
   }
   .wrap{position:relative;z-index:1;max-width:680px;margin:0 auto;padding:48px 20px 64px;}
   header{text-align:center;margin-bottom:8px;}
-  .skull{font-size:58px;line-height:1;filter:drop-shadow(0 0 14px rgba(255,196,40,0.35));}
+  .skull{display:block;margin:0 auto;width:min(300px,70vw);height:auto;
+    filter:drop-shadow(0 0 22px rgba(255,196,40,0.22)) drop-shadow(0 0 2px rgba(0,0,0,0.9));}
+  .about p{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:15px;line-height:1.65;color:var(--text);margin:0 0 12px;}
+  .about p:last-child{margin-bottom:0;}
+  .about .lead{color:var(--gold);font-family:'Share Tech Mono',monospace;font-size:16px;letter-spacing:.5px;}
   h1{
     font-family:'Orbitron',sans-serif;font-weight:900;
     letter-spacing:6px;font-size:34px;margin:10px 0 2px;
@@ -99,11 +103,19 @@
 <body>
 <div class="wrap">
   <header>
-    <div class="skull">&#128128;</div>
+    <img class="skull" src="./img/crow-skull.webp" alt="Crow skull, pencil art by Castdragon" width="578" height="637">
     <h1>MURDERNET</h1>
-    <div class="tag">WDG Wars fleet monitor &middot; flasher</div>
+    <div class="tag">Wardriving rig monitor &middot; flasher</div>
     <div class="ver">v1.4.0</div>
   </header>
+
+  <div class="panel about">
+    <h2>What it does</h2>
+    <p class="lead">MurderNet is a dashboard and courier for your wardriving rig.</p>
+    <p>Your nodes do the scanning. Each one sits in the car noting every Wi-Fi network it passes. On its own, a node is a small box you can't see into, so you never know whether it's alive or whether it's finding anything. MurderNet fixes that. It's one screen that watches all the nodes at once and shows you which are working, how hot they are and what they're picking up. It also adds a GPS position to every network they report and keeps a copy on its SD card, with the padlock counting what's been saved.</p>
+    <p>The courier part comes at the end. Your phone talks to the hub over Bluetooth, pulls the saved logs off the card, and sends them to WDG Wars over mobile data. Your finds reach the map without you pulling cards out or waiting until you get home to Wi-Fi.</p>
+    <p>It's a passive system. It only writes down what Wi-Fi networks already announce to anyone nearby, and it never touches the networks themselves.</p>
+  </div>
 
   <div class="panel">
     <h2>1 &middot; Pick your monitor board</h2>
@@ -181,14 +193,16 @@
 
   <footer>
     <a href="https://github.com/castdragon-hub/the-murder">Source &amp; releases on GitHub</a><br>
-    MurderNet by <a href="https://github.com/castdragon-hub">castdragon-hub</a>, a fork of WardriveESP by RocketGod.
+    MurderNet by <a href="https://github.com/castdragon-hub">castdragon-hub</a>, a fork of WardriveESP by RocketGod.<br>
+    Crow skull art &copy; Castdragon.
   </footer>
 </div>
 
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <script>
   const NAMES = { freenove: 'Freenove ESP32-S3 Display 4.0"', grande: 'ThingPulse Color Kit Grande',
-                  cyd28: 'CYD 2.8" (ESP32-2432S028)', cyd35: 'CYD 3.5" (ESP32-3248S035)' };
+                  cyd28: 'CYD 2.8" (ESP32-2432S028)', cyd35: 'CYD 3.5" (ESP32-3248S035)',
+                  mv6: 'Marauder 4-in-1 v2 (screen chip)' };
   const HINTS = {
     full: 'Plug the board into USB, click the button and pick its serial port. Everything is replaced: node nicknames and the dashboard password are erased.',
     update: 'For a board already running MurderNet: only the app is written, at 0x20000. Node nicknames, the dashboard password and other settings stay.'
