@@ -142,7 +142,7 @@ bool lcd_battery(int *pct, int *mv);
 /// What a touch on the screen asks for (touch boards only); the firmware acts on it so the LED and the saved
 /// settings follow too.
 typedef enum { LCD_TOUCH_DISMISS, LCD_TOUCH_STEALTH, LCD_TOUCH_THEME, LCD_TOUCH_ROOST, LCD_TOUCH_ROTATE,
-               LCD_TOUCH_GPS } lcd_touch_ev_t;   // GPS: the board page's GPS row, the next RX pin
+               LCD_TOUCH_GPS, LCD_TOUCH_INVERT } lcd_touch_ev_t;   // GPS: the board page's GPS row, the next RX pin; INVERT: its COLORS row
 /// Color themes (the 320x480 screens): 0 is the stock cyan look. The firmware saves the choice.
 #define LCD_THEMES 5
 void lcd_set_theme(int t);

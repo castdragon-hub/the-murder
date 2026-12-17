@@ -360,7 +360,9 @@ static volatile bool s_invert;       // colors inverted (0x21): some CYD batches
 static volatile bool s_invert_set;   // s_invert was set (saved or typed): send it at start, even "off" over an init's 0x21
 static bool s_tp_loose;               // the CYD 2.8's bit-banged resistive touch: lighter presses count, looser swipes
 static bool s_tp_mirror_x;           // the panel's own touch runs right to left (the USB-C CYD 2.8): taps and swipes
+static bool s_tp_mirror_y;           // the panel's own touch runs bottom to top (the CYD 3.5's XPT2046)
 static bool s_tp_swap;               // resistive touch: X and Y swapped (some CYD batches)
+static volatile bool s_tp_want;      // the touch waits for the shared bus: the screen lets it in between strips
 
 // Channel activity from AP sightings (14 × 2.4 GHz, then 28 × 5 GHz). The counts themselves come from apcount via the
 // fill callback; "+N new" is the session count now minus ten seconds ago.
@@ -777,6 +779,7 @@ static void touch_task(void *arg) {
         int px = 0, py = 0, r = s_tp_read(&px, &py);
         const int PW = s_panel ? s_panel->w : LCD_W, PH = s_panel ? s_panel->h : LCD_H;   // this panel's size
         if (r == 1 && s_tp_mirror_x) px = PW - 1 - px;
+        if (r == 1 && s_tp_mirror_y) py = PH - 1 - py;
         if (r == 1 && s_rot180) { px = PW - 1 - px; py = PH - 1 - py; }   // the panel is turned over
         uint32_t now = now_ms();
         if (r < 0 && down && now - last_seen > 150) r = 0;   // gone quiet mid-touch: the finger lifted
@@ -813,7 +816,7 @@ static void touch_task(void *arg) {
         // Resistive glass reads a slide in few, drifting points (bench 2026-12-16: left swipes read dx -66 dy -34): looser there.
         if (s_tp_loose ? adx >= 45 && adx * 10 > ady * 14 : adx >= 60 && adx > 2 * ady) {   // a swipe: the next page leftward, the one before rightward
             if (!alerting && s_zoom < 0) { uint8_t np = s_pages ? s_pages : TOUCH_PAGES; s_page = (uint8_t)((s_page + (dx < 0 ? 1 : np - 1)) % np); }
-        } else if (adx < 30 && ady < 30 && now - t0 < 800) {   // a tap
+        } else if (adx < (s_tp_loose ? 40 : 30) && ady < (s_tp_loose ? 40 : 30) && now - t0 < 800) {   // a tap (resistive glass drifts ~30 under a still finger)
             if (alerting) {                                     // ends the alert
                 if (s_touch_fn) s_touch_fn(LCD_TOUCH_DISMISS);
                 else s_alert_until = now;
@@ -854,12 +857,15 @@ static void touch_task(void *arg) {
                 if (k >= 0 && k < s_head_nodes) { s_renaming = false; s_edit_take = true; s_zoom = (int8_t)k; }
             } else if (s_head && s_page == s_pages - 1) {       // the head's board page: the next color theme
                 int sy = s_tp_flip_y ? PH - 1 - y0 : y0;
-                const int ry = lcd_info_rot_y(PW), gy = lcd_info_gps_y(PW);
+                const int ry = lcd_info_rot_y(PW), gy = lcd_info_gps_y(PW), iy = lcd_info_inv_y(PW);
                 if (LCD_HUB_SMALL(PW) ? sy >= gy - 16 && sy < gy + 6 : sy >= gy - 24 && sy < gy + 8) {   // its GPS row: the next pin
                     if (s_touch_fn) s_touch_fn(LCD_TOUCH_GPS);
                 } else if (LCD_HUB_SMALL(PW) ? sy >= ry - 16 && sy < ry + 6 : sy >= ry - 24 && sy < ry + 16) {   // its SCREEN row: flip the screen
                     if (s_touch_fn) s_touch_fn(LCD_TOUCH_ROTATE);
                     else lcd_set_rotate(!s_rot180);
+                } else if (LCD_HUB_SMALL(PW) ? sy >= iy - 16 && sy < iy + 6 : sy >= iy - 16 && sy < iy + 16) {   // its COLORS row: invert
+                    if (s_touch_fn) s_touch_fn(LCD_TOUCH_INVERT);
+                    else lcd_set_invert(!s_invert);
                 } else if (s_touch_fn) s_touch_fn(LCD_TOUCH_THEME);
                 else s_theme = (uint8_t)((s_theme + 1) % LCD_THEMES);
             }
@@ -922,7 +928,7 @@ static int xpt_cmd(uint8_t c) {
 // Pressure first (Z1, Z2): untouched reads near zero. Then X and Y, averaged over three, scaled to screen pixels.
 static int xpt_read(int *x, int *y) {
     const bool own = s_bb_clk >= 0;   // the CYD 2.8's touch has pins of its own: no need to wait for the screen's bus
-    if (!own) lcd_bus_lock();
+    if (!own) { s_tp_want = true; lcd_bus_lock(); s_tp_want = false; }
     int z1 = xpt_cmd(0xB1), z2 = xpt_cmd(0xC1);
     int sx = 0, sy = 0, ok = 1;
     int z = (z1 < 0 || z2 < 0) ? -1 : 4095 + z1 - z2;
@@ -1143,7 +1149,8 @@ bool lcd_probe_cyd(bool big) {
             gpio_set_direction(PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
             gpio_set_level(PIN_TOUCH_CS, 1);
             spi_device_interface_config_t dc = { .clock_speed_hz = 1000000, .mode = 0, .spics_io_num = PIN_TOUCH_CS, .queue_size = 1 };
-            if (spi_bus_add_device(HOST, &dc, &s_xpt) == ESP_OK) { s_tp_read = xpt_read; s_touch_ok = true; }
+            // Its Y runs bottom to top (bench 2026-12-17: top-left read 32,415, top-right 286,454; X as drawn).
+            if (spi_bus_add_device(HOST, &dc, &s_xpt) == ESP_OK) { s_tp_read = xpt_read; s_tp_loose = true; s_tp_mirror_y = true; s_touch_ok = true; }
             else s_xpt = NULL;
         }
     } else {
@@ -1555,6 +1562,9 @@ static void render(const lcd_frame_t *f, bool lock) {
         int y0 = k * SH;
         // 16-bit panels draw straight into the wire buffer: the one not in flight
         uint16_t *px16 = s_strip3 ? s_strip : (uint16_t *)s_wire[cur];
+        // The strip in flight holds the bus until tx_finish, which comes after this strip is drawn: a slow page (the
+        // radar) then held it all frame. The touch waiting: let that strip finish and the bus go before drawing.
+        if (s_tp_want) tx_finish();
         lcd_draw_strip(px16, y0, f);
         uint32_t h = 2166136261u;
         const uint32_t *px = (const uint32_t *)px16;
@@ -1571,6 +1581,9 @@ static void render(const lcd_frame_t *f, bool lock) {
             }
         }
         tx_finish();   // the strip before has left: the bus is free for this one's window
+        // The touch task runs on the other core: a mutex given back and taken again at once never lets it in, and a busy
+        // page (the radar) then starved it to a reading every ~150 ms (bench 2026-12-16, CYD 3.5: swipes read 2 points).
+        for (int i = 0; lock && s_tp_want && i < 200; i++) esp_rom_delay_us(10);
         if (lock) lcd_bus_lock();
         window(y0, y0 + SH - 1);
         gpio_set_level(PIN_DC, 1);
@@ -1640,6 +1653,7 @@ static void gather(lcd_frame_t *f, uint32_t now) {
     if (s_roost_taps && now - s_roost_tap_ms > 2000) s_roost_taps = 0;
     f->roost_tap = s_roost_taps;
     f->rot180 = s_rot180;
+    f->invert = s_invert;
     f->roost = s_roost_at != 0;
     // The MurderNet screensaver: the hub, 1 min untouched, nothing else to show. Alerts, updates and roosting outrank it.
     bool saver = f->st.head && s_touch_ok && now - s_input_ms >= SAVER_IDLE_MS && now - s_t0 >= 5000 && !f->alerting &&

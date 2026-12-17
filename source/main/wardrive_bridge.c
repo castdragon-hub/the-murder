@@ -3207,6 +3207,11 @@ __attribute__((unused)) static void on_touch(lcd_touch_ev_t ev) {
         screen_rotate(!lcd_rotated());
     } else if (ev == LCD_TOUCH_GPS) {
         gps_tap_next();
+    } else if (ev == LCD_TOUCH_INVERT) {   // the board page's COLORS row: as `lcd invert on|off`, saved
+        bool on = !lcd_inverted();
+        lcd_set_invert(on);
+        nvs_handle_t h;
+        if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "lcdinv", on); nvs_commit(h); nvs_close(h); }
     } else {
         s_led_stealth = !s_led_stealth;
         led_save();

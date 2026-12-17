@@ -1817,6 +1817,7 @@ static void xl_info(const lcd_frame_t *f) {
     }
     if (st->head) {   // the hub never captures: its row is the screen's orientation, tap it to flip
         xl_row(lcd_info_rot_y(W), "SCREEN  (TAP TO FLIP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN); y += 32;
+        xl_row(lcd_info_inv_y(W), "COLORS  (TAP TO INVERT)", f->invert ? "INVERTED" : "NORMAL", C_CYAN); y += 32;
     } else {
         snprintf(b, sizeof(b), "%lu", (unsigned long)st->captures);
         xl_row(y, "CAPTURES", b, st->captures ? C_MAG : C_WHITE); y += 32;
@@ -1825,7 +1826,7 @@ static void xl_info(const lcd_frame_t *f) {
         batt_text(b, sizeof(b), st);
         xl_row(y, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     }
-    if (f->touch && f->st.head) {   // the head: a tap here picks the next color theme
+    if (f->touch && f->st.head && st->batt_pct < 0) {   // the head: a tap here picks the next color theme (a battery row takes its place)
         char t[32];
         snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
         for (char *p = t; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
@@ -1856,6 +1857,7 @@ static void xl_info(const lcd_frame_t *f) {
 
 int lcd_murder_per_page(int w) { return LCD_HUB_SMALL(w) ? 6 : 9; }
 int lcd_info_rot_y(int w) { return LCD_HUB_SMALL(w) ? 248 : 360; }
+int lcd_info_inv_y(int w) { return LCD_HUB_SMALL(w) ? 270 : 392; }
 int lcd_info_gps_y(int w) { return LCD_HUB_SMALL(w) ? 218 : 232; }
 
 // The hub's GPS row: which pin, and what the module says. "RX 22  7 SATS", "RX 22  NO FIX", "RX 22  SILENT", "OFF".
@@ -2580,11 +2582,12 @@ static void sm_info(const lcd_frame_t *f) {
         reg_row(lcd_info_gps_y(W), "GPS (TAP)", b, gc);
     }
     reg_row(lcd_info_rot_y(W), "SCREEN (TAP)", f->rot180 ? "FLIPPED" : "UPRIGHT", C_CYAN);
+    reg_row(lcd_info_inv_y(W), "COLORS (TAP)", f->invert ? "INVERTED" : "NORMAL", C_CYAN);
     if (st->batt_pct >= 0) {   // no battery on a USB-powered CYD: no row for one
         batt_text(b, sizeof(b), st);
-        reg_row(lcd_info_rot_y(W) + 22, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
+        reg_row(lcd_info_inv_y(W) + 22, "BATTERY", b, st->batt_pct > 40 ? C_GREEN : st->batt_pct > 15 ? C_AMBER : C_RED);
     }
-    if (f->touch) {
+    if (f->touch && st->batt_pct < 0) {   // the theme hint's line holds the battery row when there is one
         char t[32];
         snprintf(t, sizeof(t), "TAP FOR COLOR  |  %s", lcd_theme_name(f->theme));
         for (char *p = t; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);

@@ -37,6 +37,7 @@ typedef struct {
     char edit_buf[CROW_NICK + 1];       // head: the nickname as typed so far
     bool renaming;                      // head: the open crow shows its rename screen (else its details)
     bool rot180;                        // head: the screen is turned 180 degrees (info page SCREEN row)
+    bool invert;                        // head: the panel's colors are inverted (info page COLORS row)
     uint8_t roost_tap;                  // head: taps on the title bar so far toward roosting (0 = none, 5 roosts)
     bool iss;                           // head: the ISS is overhead (its tracker crow says tracking): the grid shows it
     bool saver;                         // head: 1 min untouched: the MurderNet screensaver fills the screen
@@ -51,6 +52,7 @@ int lcd_node_slot(int x, int y, int w);
 int lcd_murder_per_page(int w);
 /// The hub info page's SCREEN row (a tap there flips the screen): its text baseline.
 int lcd_info_rot_y(int w);
+int lcd_info_inv_y(int w);
 /// The hub board page's GPS row (tap: the next RX pin), baseline y.
 int lcd_info_gps_y(int w);
 /// The hub's title bar: taps above this roost.
