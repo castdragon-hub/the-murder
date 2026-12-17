@@ -253,8 +253,26 @@ static void glow(const lcd_font_t *f, int x, int base, const char *s, uint16_t c
 }
 
 // ── pieces ──
+// Navy at the top to black at the bottom, dithered: 16-bit color has only a handful of shades this dark, so a plain
+// gradient showed as bands with hard edges (bench 2026-12-16, Freenove 4.0). A 4x4 ordered pattern mixes the two
+// nearest shades so the fade reads as smooth.
 static void background(void) {
-    vgrad(0, s_y0, W, SH, mix(C_NAVY, C_BLACK, s_y0, H), mix(C_NAVY, C_BLACK, s_y0 + SH - 1, H));
+    static const uint8_t BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    const uint16_t a = C_NAVY, b = C_BLACK;
+    const int ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31, br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
+    for (int y = s_y0; y < s_y0 + SH && y < H; y++) {
+        const int t = y, n = H > 1 ? H - 1 : 1;
+        const int r16 = (ar * (n - t) + br * t) * 16 / n, g16 = (ag * (n - t) + bg * t) * 16 / n, b16 = (ab * (n - t) + bb * t) * 16 / n;
+        uint16_t *row = s_px + (y - s_y0) * W;
+        const uint8_t *bay = BAYER[y & 3];
+        for (int x = 0; x < W; x++) {
+            int d = bay[x & 3], r = (r16 + d) >> 4, g = (g16 + d) >> 4, bl = (b16 + d) >> 4;
+            if (r > 31) r = 31;
+            if (g > 63) g = 63;
+            if (bl > 31) bl = 31;
+            row[x] = sw((uint16_t)((r << 11) | (g << 5) | bl));
+        }
+    }
     for (int y = 8; y < H; y += 16) {   // HUD dot grid
         if (y < s_y0 || y >= s_y0 + SH) continue;
         for (int x = 8; x < W; x += 16) blend(x, y, C_FAINT, 9);

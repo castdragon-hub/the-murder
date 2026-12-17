@@ -1,2 +1,8 @@
 # ESP32-S3 builds: full CPU speed (the S3 3.5's 320x480 screen draws 1.5x faster; every S3 runs this image)
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Freenove 4.0 (N16R8): 8 MB octal PSRAM. Boards without it carry on without (IGNORE_NOTFOUND).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y

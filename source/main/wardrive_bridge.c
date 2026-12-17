@@ -3103,6 +3103,7 @@ __attribute__((unused)) static void screen_prefs_load(void) {
     if (nvs_get_u8(h, "tpflip", &v) == ESP_OK) { lcd_set_touch_flip(v & 1, v & 2); lcd_set_touch_swap(v & 4); }
     if (nvs_get_u8(h, "scrrot", &v) == ESP_OK) lcd_set_rotate(v != 0);
     if (nvs_get_u8(h, "lcdinv", &v) == ESP_OK) lcd_set_invert(v != 0);
+    if (nvs_get_u8(h, "lcdmad", &v) == ESP_OK) lcd_set_madctl(v);
     nvs_close(h);
 }
 
@@ -4257,6 +4258,21 @@ static void cmd_lcd(const char *arg) {
             if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "lcdinv", on); nvs_commit(h); nvs_close(h); }
         }
         send_line("lcd invert %s  (lcd invert on | off | auto)", lcd_inverted() ? "on" : "off");
+        return;
+    }
+    if (!strncmp(arg, "madctl", 6)) {   // `lcd madctl <hex>|auto`: the panel's mirror / swap / RGB-BGR bits, for a panel the build gets wrong
+        const char *a = arg + 6;
+        while (*a == ' ') a++;
+        nvs_handle_t h;
+        if (!strcmp(a, "auto")) {
+            lcd_set_madctl(-1);
+            if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "lcdmad"); nvs_commit(h); nvs_close(h); }
+        } else if (*a) {
+            int m = (int)strtol(a, NULL, 16);
+            lcd_set_madctl(m);
+            if (nvs_open("iosesp", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "lcdmad", (uint8_t)m); nvs_commit(h); nvs_close(h); }
+        }
+        send_line("lcd madctl %02x  (lcd madctl <hex> | auto: 80 MY, 40 MX, 20 swap, 08 BGR)", lcd_madctl());
         return;
     }
     if (!strncmp(arg, "rotate", 6)) {   // `lcd rotate 0|180`: the screen turned over (hub mounted the other way up)
@@ -6496,6 +6512,11 @@ static void dash_ap_config(void) {
 
 static void nodes_dash_start(void) {
     if (!nodes_head() || s_dash) return;
+#if CONFIG_IDF_TARGET_ESP32
+    // A classic ESP32 without PSRAM (CYD 2.8 / 3.5, the 4-in-1's screen chip) can't hold the dashboard's access point
+    // and web server alongside Bluetooth, the USB link and the card: it ran out of memory (bench 2026-12-16).
+    if (!heap_caps_get_total_size(MALLOC_CAP_SPIRAM)) { ESP_LOGI(TAG, "dash: off (no PSRAM)"); return; }
+#endif
     nvs_handle_t h;
     if (nvs_open("iosesp", NVS_READONLY, &h) == ESP_OK) {
         size_t len = sizeof(s_dash_pass);

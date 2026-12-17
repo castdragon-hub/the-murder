@@ -280,6 +280,30 @@ __attribute__((unused)) static const panel_t TPG = { "320x480 ILI9488", "320x480
 // CYD 2.8: backlight GPIO 21, high is on. 40 MHz: its panel pins are HSPI's own (IO_MUX), not routed.
 __attribute__((unused)) static const panel_t CYD28 = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 21, false, 40000000,
                               INIT_ILI9341, sizeof(INIT_ILI9341) / sizeof(INIT_ILI9341[0]), false };
+// The USB-C CYD 2.8's ST7789: the generic ST7789 setup, but inversion off (bench 2026-12-16: on showed reversed colors).
+__attribute__((unused)) static const init_t INIT_ST7789_CYD[] = {
+    { 0x01, 0, {0}, 150 },                // software reset
+    { 0x11, 0, {0}, 120 },                // sleep out
+    { 0x36, 1, { 0x00 }, 0 },             // MADCTL: portrait, RGB
+    { 0x3A, 1, { 0x55 }, 0 },             // 16 bits per pixel
+    { 0xB2, 5, { 0x0C, 0x0C, 0x00, 0x33, 0x33 }, 0 },   // porch
+    { 0xB7, 1, { 0x35 }, 0 },             // gate control
+    { 0xBB, 1, { 0x35 }, 0 },             // VCOM
+    { 0xC0, 1, { 0x2C }, 0 },
+    { 0xC2, 1, { 0x01 }, 0 },
+    { 0xC3, 1, { 0x13 }, 0 },             // VRH
+    { 0xC4, 1, { 0x20 }, 0 },             // VDV
+    { 0xC6, 1, { 0x0F }, 0 },             // 60 Hz
+    { 0xD0, 2, { 0xA4, 0xA1 }, 0 },       // power control
+    { 0xE0, 14, { 0xF0, 0x00, 0x04, 0x04, 0x04, 0x05, 0x29, 0x33, 0x3E, 0x38, 0x12, 0x12, 0x28, 0x30 }, 0 },
+    { 0xE1, 14, { 0xF0, 0x07, 0x0A, 0x0D, 0x0B, 0x07, 0x28, 0x33, 0x3E, 0x36, 0x14, 0x14, 0x29, 0x32 }, 0 },
+    { 0x20, 0, {0}, 0 },                  // inversion off
+    { 0x13, 0, {0}, 10 },                 // normal display on
+};
+// CYD 2.8 with USB-C (panel marked TPM408-2.8): an ST7789, not an ILI9341. Its ID read (0xD3) comes back all zeros,
+// where the ILI9341 answers 9341. RGB order, inversion off (bench 2026-12-16). Same pins and backlight as the CYD 2.8.
+__attribute__((unused)) static const panel_t CYD28_ST = { "240x320 ST7789", "240x320", 240, 320, 0, 0, 21, false, 40000000,
+                              INIT_ST7789_CYD, sizeof(INIT_ST7789_CYD) / sizeof(INIT_ST7789_CYD[0]), false };
 // Marauder v6.1 (4-in-1 screen chip): backlight GPIO 32, high is on. 26 MHz: SPI2 reaches VSPI's pins through the
 // GPIO matrix, as on the Grande.
 __attribute__((unused)) static const panel_t MV6 = { "240x320 ILI9341", "240x320", 240, 320, 0, 0, 32, false, 26666666,
@@ -334,6 +358,8 @@ static bool s_tp_flip_x, s_tp_flip_y;
 static volatile bool s_rot180, s_rot_dirty;   // hub screens turned 180 degrees; dirty = the panel hasn't been told yet
 static volatile bool s_invert;       // colors inverted (0x21): some CYD batches' panels need it
 static volatile bool s_invert_set;   // s_invert was set (saved or typed): send it at start, even "off" over an init's 0x21
+static bool s_tp_loose;               // the CYD 2.8's bit-banged resistive touch: lighter presses count, looser swipes
+static bool s_tp_mirror_x;           // the panel's own touch runs right to left (the USB-C CYD 2.8): taps and swipes
 static bool s_tp_swap;               // resistive touch: X and Y swapped (some CYD batches)
 
 // Channel activity from AP sightings (14 × 2.4 GHz, then 28 × 5 GHz). The counts themselves come from apcount via the
@@ -750,10 +776,12 @@ static void touch_task(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(25));
         int px = 0, py = 0, r = s_tp_read(&px, &py);
         const int PW = s_panel ? s_panel->w : LCD_W, PH = s_panel ? s_panel->h : LCD_H;   // this panel's size
+        if (r == 1 && s_tp_mirror_x) px = PW - 1 - px;
         if (r == 1 && s_rot180) { px = PW - 1 - px; py = PH - 1 - py; }   // the panel is turned over
         uint32_t now = now_ms();
         if (r < 0 && down && now - last_seen > 150) r = 0;   // gone quiet mid-touch: the finger lifted
         if (r < 0) continue;
+        if (r == 0 && down && now - last_seen < 120) continue;   // contact flickers mid-swipe on resistive glass: not a lift yet
         if (s_roost_at) continue;   // roosting: nothing more to do
         if (r == 1) last_seen = now;
         if (r == 1) {
@@ -761,7 +789,7 @@ static void touch_task(void *arg) {
             y = py;
             if (!down && s_saver_on) { s_saver_tap = true; if (s_task) xTaskNotifyGive(s_task); }
             s_input_ms = now;
-            if (!down) { down = true; held = false; x0 = x; y0 = y; t0 = now; s_tp_n = 0; }
+            if (!down) { down = true; held = false; x0 = x; y0 = y; t0 = now; s_tp_n = 0; ESP_LOGI(TAG, "touch: down %d,%d", x, y); }
             s_tp_n++;
             int mx = x - x0, my = y - y0;
             // The head: hold 5 s to go dark (roost is five taps on the title bar). Other boards: 1.2 s.
@@ -782,7 +810,8 @@ static void touch_task(void *arg) {
                  (unsigned)s_page);
         bool alerting = (int32_t)(s_alert_until - now) > 0;
         if (s_tp_any_axis && ady > adx) { dx = dy; int t = adx; adx = ady; ady = t; }
-        if (adx >= 60 && adx > 2 * ady) {   // a swipe: the next page leftward, the one before rightward
+        // Resistive glass reads a slide in few, drifting points (bench 2026-12-16: left swipes read dx -66 dy -34): looser there.
+        if (s_tp_loose ? adx >= 45 && adx * 10 > ady * 14 : adx >= 60 && adx > 2 * ady) {   // a swipe: the next page leftward, the one before rightward
             if (!alerting && s_zoom < 0) { uint8_t np = s_pages ? s_pages : TOUCH_PAGES; s_page = (uint8_t)((s_page + (dx < 0 ? 1 : np - 1)) % np); }
         } else if (adx < 30 && ady < 30 && now - t0 < 800) {   // a tap
             if (alerting) {                                     // ends the alert
@@ -892,11 +921,13 @@ static int xpt_cmd(uint8_t c) {
 }
 // Pressure first (Z1, Z2): untouched reads near zero. Then X and Y, averaged over three, scaled to screen pixels.
 static int xpt_read(int *x, int *y) {
-    lcd_bus_lock();
+    const bool own = s_bb_clk >= 0;   // the CYD 2.8's touch has pins of its own: no need to wait for the screen's bus
+    if (!own) lcd_bus_lock();
     int z1 = xpt_cmd(0xB1), z2 = xpt_cmd(0xC1);
     int sx = 0, sy = 0, ok = 1;
     int z = (z1 < 0 || z2 < 0) ? -1 : 4095 + z1 - z2;
-    if (z > 350) {
+    const int zmin = s_tp_loose ? 200 : 350;   // a slide presses lighter than a tap
+    if (z > zmin) {
         for (int i = 0; i < 3; i++) {
             int a = xpt_cmd(0xD1), b = xpt_cmd(0x91);
             if (a < 0 || b < 0) { ok = 0; break; }
@@ -904,7 +935,7 @@ static int xpt_read(int *x, int *y) {
         }
     }
     (void)xpt_cmd(0xD0);   // power down between readings, pen interrupt on
-    lcd_bus_unlock();
+    if (!own) lcd_bus_unlock();
     if (z < 0 || !ok) return -1;
 #if defined(MURDER_AWOK_HUB)
     // The AWOK's panel gives phantom presses, and its Z1 reading can't be trusted: it sticks at a few values (3615,
@@ -927,8 +958,11 @@ static int xpt_read(int *x, int *y) {
     z = 4095;   // pressed: fall through to the position below
     sx = 3 * 4095 - sx;   // X runs right to left on this panel (bench 2026-12-16: the top-left corner read x ~3430)
 #endif
-    if (z <= 350) return 0;
+    if (z <= zmin) return 0;
     int rx = sx / 3, ry = sy / 3;
+    // A light touch (mid-swipe) can read an axis at its rail: no real place on the glass reads there (bench 2026-12-16,
+    // USB-C CYD 2.8: swipes broke up into presses at y 319). No reading, not a lift.
+    if (rx < 100 || rx > 4000 || ry < 100 || ry > 4000) return -1;
     if (s_tp_swap) { int t = rx; rx = ry; ry = t; }
     if (s_xpt_cal) {   // 200-3900 raw across the glass
         rx = (rx - 200) * 4096 / 3700; ry = (ry - 200) * 4096 / 3700;
@@ -1081,6 +1115,11 @@ bool lcd_probe_cyd(bool big) {
     snprintf(s_probe_note, sizeof(s_probe_note), "cyd%s: id4 %02x%02x%02x%02x", big ? "35" : "28", r4[0], r4[1], r4[2], r4[3]);
     ESP_LOGI(TAG, "%s", s_probe_note);
     if (add_device(pn->hz, false) != ESP_OK) { bus_release(); s_pins = &PINS_C5; return false; }
+    if (!big && !r4[0] && !r4[1] && !r4[2] && !r4[3]) {   // no ILI9341 answer: the USB-C 2.8's ST7789
+        pn = &CYD28_ST;
+        ESP_LOGI(TAG, "cyd28: no ILI9341 id, taking the ST7789 (USB-C CYD 2.8)");
+        s_tp_mirror_x = true;   // its touch reads right to left (bench 2026-12-16: four corners, Y as drawn)
+    }
     s_panel = pn;
     s_xpt_cal = true;
     s_tp_any_axis = false;
@@ -1119,6 +1158,7 @@ bool lcd_probe_cyd(bool big) {
         (void)xpt_cmd(0xD0);
         ESP_LOGI(TAG, "cyd28 touch: xpt2046 z1 %d x %d", z1, x);
         s_tp_read = xpt_read;
+        s_tp_loose = true;
         s_touch_ok = true;
     }
     if (s_touch_ok && xTaskCreate(touch_task, "wd_touch", 2560, NULL, 2, NULL) != pdPASS) s_touch_ok = false;
@@ -1649,8 +1689,10 @@ static void roost_sleep(void) {
     esp_deep_sleep_start();
 }
 
-// The panel's own MADCTL (its init table's 0x36); 180 degrees is both mirror bits flipped.
+// The panel's own MADCTL (its init table's 0x36), or one saved with `lcd madctl`; 180 degrees is both mirror bits flipped.
+static int s_madctl = -1;
 static uint8_t panel_madctl(void) {
+    if (s_madctl >= 0) return (uint8_t)s_madctl;
     for (size_t i = 0; s_panel && i < s_panel->n_init; i++)
         if (s_panel->init[i].c == 0x36 && s_panel->init[i].n) return s_panel->init[i].p[0];
     return 0x48;
@@ -1681,6 +1723,12 @@ void lcd_set_invert(bool on) {
     if (s_task) xTaskNotifyGive(s_task);
 }
 bool lcd_inverted(void) { return s_invert; }
+void lcd_set_madctl(int m) {
+    s_madctl = m < 0 || m > 255 ? -1 : m;
+    s_rot_dirty = true;
+    if (s_task) xTaskNotifyGive(s_task);
+}
+int lcd_madctl(void) { return panel_madctl(); }
 void lcd_set_touch_swap(bool on) { s_tp_swap = on; }
 
 static void lcd_task(void *arg) {
@@ -1786,7 +1834,7 @@ void lcd_start(const char *board, const char *version, lcd_fill_fn fill_fn) {
     // for black with its table's 0x21 not taking, yet took the same 0x21 sent afterwards (bench 2026-12-10). With
     // nothing saved, inversion is what the panel's table asks for; a saved `lcd invert` wins.
     if (!s_invert_set) s_invert = panel_inverts();
-    if (s_rot180) rot_apply();
+    if (s_rot180 || s_madctl >= 0) rot_apply();
     else cmd(s_invert ? 0x21 : 0x20, NULL, 0);
     s_rot_dirty = false;
     s_t0 = now_ms();

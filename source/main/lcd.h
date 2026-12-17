@@ -161,6 +161,9 @@ bool lcd_rotated(void);
 /// Panel colors inverted (some CYD batches need it); saved by the firmware as `lcdinv`.
 void lcd_set_invert(bool on);
 bool lcd_inverted(void);
+/// The panel's orientation register (MADCTL): mirror, swap and color-order bits. -1 = the panel's own default.
+void lcd_set_madctl(int m);
+int lcd_madctl(void);
 /// Resistive touch with X and Y swapped (some CYD batches): `lcd flip ... swap`.
 void lcd_set_touch_swap(bool on);
 /// What the last board probe read (pins, panel ID), "" when none ran: for `board`.
