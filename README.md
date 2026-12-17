@@ -22,9 +22,10 @@ adopting, configuring and flashing nodes stays with the WDG core.
 
 The monitor boards, each with its own build:
 
-> **Known issue in 1.4.0:** the CYD 2.8", CYD 3.5", Marauder 4-in-1 and AWOK Dual ESP32 builds run out of memory (these
-> boards have no PSRAM), and the USB-C CYD 2.8" panel isn't supported yet. They're off the web flasher until fixed.
-> The ThingPulse Grande and Freenove 4.0" builds are fine.
+> **Known issue in 1.4.0:** the CYD 3.5", Marauder 4-in-1 and AWOK Dual ESP32 builds run out of memory (these boards
+> have no PSRAM). They're off the web flasher until fixed. The ThingPulse Grande, Freenove 4.0" and CYD 2.8" builds
+> are fine (the CYD 2.8" build was updated: it fits in memory without the Wi-Fi dashboard, and runs the USB-C model's
+> ST7789 panel too).
 
 - **ThingPulse Color Kit Grande** (ESP32-WROVER, 3.5" 320x480 ILI9488, FT6236 touch). It finds itself at boot (or send
   `board thingpulse_grande`). Its background is a pencil crow skull over the radar.
