@@ -135,8 +135,13 @@
         <div class="chip">ESP32 &middot; 240&times;320 ILI9341 or ST7789</div>
         <div class="note">"Cheap Yellow Display", micro-USB or USB-C model (the panel is found at boot). XPT2046 resistive touch. No PSRAM, so no Wi-Fi dashboard.</div>
       </label>
+      <label class="board"><input type="radio" name="board" value="cyd35">
+        <div class="name">CYD 3.5&quot; (ESP32-3248S035)</div>
+        <div class="chip">ESP32 &middot; 320&times;480 ST7796</div>
+        <div class="note">"Cheap Yellow Display" 3.5". XPT2046 resistive touch (GT911 capacitive model too). No PSRAM, so no Wi-Fi dashboard.</div>
+      </label>
     </div>
-    <p class="hint">The CYD 3.5&quot;, Marauder 4-in-1 and AWOK Dual ESP32 builds are being fixed (they run out of memory
+    <p class="hint">The Marauder 4-in-1 and AWOK Dual ESP32 builds are being fixed (they run out of memory
       on boards without PSRAM). They'll be back here once they're tested.</p>
   </div>
 
@@ -177,7 +182,8 @@
       the installer can't tell them apart: pick the right board above.
     </p>
     <p class="warn">
-      CYD batches differ. If the colors look inverted, send <code>lcd invert on</code> over USB; if
+      CYD batches differ. If the colors look inverted, tap <b>COLORS</b> on the Board page (the last one), or send
+      <code>lcd invert on</code> over USB; if
       taps land in the wrong place, try <code>lcd flip x</code>, <code>lcd flip y</code>,
       <code>lcd flip xy</code> or add <code>swap</code>.
     </p>

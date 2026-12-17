@@ -22,10 +22,10 @@ adopting, configuring and flashing nodes stays with the WDG core.
 
 The monitor boards, each with its own build:
 
-> **Known issue in 1.4.0:** the CYD 3.5", Marauder 4-in-1 and AWOK Dual ESP32 builds run out of memory (these boards
-> have no PSRAM). They're off the web flasher until fixed. The ThingPulse Grande, Freenove 4.0" and CYD 2.8" builds
-> are fine (the CYD 2.8" build was updated: it fits in memory without the Wi-Fi dashboard, and runs the USB-C model's
-> ST7789 panel too).
+> **Known issue in 1.4.0:** the Marauder 4-in-1 and AWOK Dual ESP32 builds run out of memory (these boards have no
+> PSRAM). They're off the web flasher until fixed. The ThingPulse Grande, Freenove 4.0", CYD 2.8" and CYD 3.5" builds
+> are fine (both CYD builds were updated: they fit in memory without the Wi-Fi dashboard; the 2.8" runs the USB-C
+> model's ST7789 panel too, and the 3.5"'s touch was fixed).
 
 - **ThingPulse Color Kit Grande** (ESP32-WROVER, 3.5" 320x480 ILI9488, FT6236 touch). It finds itself at boot (or send
   `board thingpulse_grande`). Its background is a pencil crow skull over the radar.
@@ -38,7 +38,8 @@ The monitor boards, each with its own build:
 - **AWOK Dual ESP32 Touch** (classic ESP32, Marauder v6.1 pins: the same panel, touch and SD pins as the 4-in-1),
   build `marauder-v6`. Not yet tested on this board.
 
-CYD batches differ: if the colors look inverted, send `lcd invert on` over USB; if taps land in the wrong place, use
+CYD batches differ: if the colors look inverted, tap **COLORS** on the Board page (the last page) or send
+`lcd invert on` over USB; if taps land in the wrong place, use
 `lcd flip x|y|xy` and add `swap` if the axes are crossed. Both settings are saved.
 
 What the monitor shows:
